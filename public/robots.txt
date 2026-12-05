@@ -1,0 +1,5 @@
+
+User-agent: *
+Allow: /
+
+Sitemap: https://star-rahmat-classes-ah51.vercel.app/sitemap.xml

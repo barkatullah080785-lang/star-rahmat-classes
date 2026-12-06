@@ -1,10 +1,5 @@
 
-import React, {
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   collection,
@@ -31,6 +26,11 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
   const [comments, setComments] = useState([]);
   const [commentText, setCommentText] = useState("");
   const [showComments, setShowComments] = useState(false);
+  const [commentsQuestion, setCommentsQuestion] = useState(null);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState("");
+  const [sendingComment, setSendingComment] = useState(false);
+
   const [musicOn, setMusicOn] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -51,13 +51,16 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     auth.currentUser?.displayName ||
     "Student";
 
-  // LOGIN AUR STUDENT PROGRESS LOAD
+  const friendlyError =
+    "Kuchh technical problem hai. Aap chinta na karein, aapke teachers jald hi ise solve karenge.";
+
+  // LOGIN AND PROGRESS LOAD
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
         setUid("");
         setAuthReady(true);
-        setError("Student login nahi mila. Dobara login karein.");
+        setError("login");
         return;
       }
 
@@ -80,7 +83,7 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
         }
       } catch (err) {
         console.error("Progress load error:", err);
-        setError("Progress load nahi ho paya. Aap learning jaari rakh sakte hain.");
+        setError("temporary");
       }
     });
 
@@ -108,7 +111,7 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
       },
       (err) => {
         console.error("Reels load error:", err);
-        setError("Reels load nahi ho paaye. Firebase Rules ya index check karein.");
+        setError("reels");
         setLoading(false);
       }
     );
@@ -116,7 +119,7 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     return () => unsubscribe();
   }, []);
 
-  // HAR REEL KE LIVE COUNTERS
+  // LIVE COUNTERS
   useEffect(() => {
     if (!reels.length) return;
 
@@ -143,24 +146,18 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
       paths.forEach(([collectionName, field]) => {
         const unsubscribe = onSnapshot(
           collection(db, "learningReels", reel.id, collectionName),
-          (snapshot) => {
-            updateCounter(field, snapshot.size);
-          },
-          (err) => {
-            console.error(`${field} count error:`, err);
-          }
+          (snapshot) => updateCounter(field, snapshot.size),
+          (err) => console.error(`${field} count error:`, err)
         );
 
         unsubscribers.push(unsubscribe);
       });
     });
 
-    return () => {
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
-    };
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [reels]);
 
-  // SAARE QUESTIONS EK JAGAH
+  // ALL QUESTIONS
   const allQuestions = useMemo(() => {
     const list = [];
 
@@ -188,13 +185,9 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     allQuestions.forEach((question) => {
       const result = progress[question.id];
 
-      if (!result?.attempted) {
-        unseen.push(question);
-      } else if (result.correct === false) {
-        wrong.push(question);
-      } else {
-        correct.push(question);
-      }
+      if (!result?.attempted) unseen.push(question);
+      else if (result.correct === false) wrong.push(question);
+      else correct.push(question);
     });
 
     const shuffle = (items) => {
@@ -202,11 +195,9 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
 
       const hash = (value) => {
         let result = 0;
-
         for (let i = 0; i < value.length; i++) {
           result = (result * 31 + value.charCodeAt(i)) | 0;
         }
-
         return Math.abs(result);
       };
 
@@ -217,16 +208,31 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
       });
     };
 
-    return [
-      ...shuffle(unseen),
-      ...shuffle(wrong),
-      ...shuffle(correct)
-    ];
+    return [...shuffle(unseen), ...shuffle(wrong), ...shuffle(correct)];
   }, [allQuestions, progress, uid]);
 
   const currentQuestion = feedQuestions[activeIndex];
 
-  // PROGRESS SAVE
+  // FEED INDEX SAFE
+  useEffect(() => {
+    if (!feedQuestions.length) {
+      setActiveIndex(0);
+      return;
+    }
+
+    if (activeIndex >= feedQuestions.length) {
+      setActiveIndex(feedQuestions.length - 1);
+    }
+  }, [feedQuestions.length, activeIndex]);
+
+  // CLOSE COMMENTS WHEN QUESTION CHANGES
+  useEffect(() => {
+    setShowComments(false);
+    setCommentsQuestion(null);
+    setCommentText("");
+  }, [activeIndex]);
+
+  // SAVE PROGRESS
   const saveProgress = async (
     nextProgress,
     nextLiked = liked,
@@ -254,7 +260,7 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     }
   };
 
-  // REEL COMPLETION CHECK
+  // REEL COMPLETION
   const checkReelCompletion = async (question, nextProgress) => {
     if (!uid || !question?.reelId) return;
 
@@ -289,16 +295,13 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
   const chooseOption = async (question, optionIndex) => {
     if (!question || !uid || saving) return;
 
-    const previousResult = progress[question.id];
-
-    if (previousResult?.attempted) return;
+    if (progress[question.id]?.attempted) return;
 
     const answer = Number(question.answer);
 
     if (!Number.isInteger(answer) || answer < 0 || answer > 3) {
-      setError(
-        "Is question ka answer available nahi hai. Admin se question dobara publish karwayein."
-      );
+      setError("temporary");
+      console.error("Invalid answer data:", question);
       return;
     }
 
@@ -320,11 +323,8 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
 
     const saved = await saveProgress(nextProgress);
 
-    if (saved) {
-      await checkReelCompletion(question, nextProgress);
-    } else {
-      setError("Answer check ho gaya, lekin progress save nahi ho paya.");
-    }
+    if (saved) await checkReelCompletion(question, nextProgress);
+    else setError("temporary");
 
     setSaving(false);
   };
@@ -335,14 +335,10 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
 
     const key = question.id;
     const wasLiked = !!liked[key];
-
     const nextLiked = { ...liked };
 
-    if (wasLiked) {
-      delete nextLiked[key];
-    } else {
-      nextLiked[key] = true;
-    }
+    if (wasLiked) delete nextLiked[key];
+    else nextLiked[key] = true;
 
     setLiked(nextLiked);
 
@@ -375,39 +371,31 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
       }
 
       const saved = await saveProgress(progress, nextLiked, bookmarks);
-
-      if (!saved) {
-        setError("Like save hua, lekin progress sync nahi ho paya.");
-      }
+      if (!saved) setError("temporary");
     } catch (err) {
       console.error("Like error:", err);
+
       setLiked((previous) => {
         const restored = { ...previous };
-
         if (wasLiked) restored[key] = true;
         else delete restored[key];
-
         return restored;
       });
 
-      setError("Like save nahi hua. Firebase Rules check karein.");
+      setError("temporary");
     }
   };
 
-  // BOOKMARK / REMOVE BOOKMARK
+  // BOOKMARK
   const toggleBookmark = async (question) => {
     if (!uid || !question) return;
 
     const key = question.id;
     const wasSaved = !!bookmarks[key];
-
     const nextBookmarks = { ...bookmarks };
 
-    if (wasSaved) {
-      delete nextBookmarks[key];
-    } else {
-      nextBookmarks[key] = true;
-    }
+    if (wasSaved) delete nextBookmarks[key];
+    else nextBookmarks[key] = true;
 
     setBookmarks(nextBookmarks);
 
@@ -468,79 +456,121 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
       }
 
       const saved = await saveProgress(progress, liked, nextBookmarks);
-
-      if (!saved) {
-        setError("Bookmark save hua, lekin progress sync nahi ho paya.");
-      }
+      if (!saved) setError("temporary");
     } catch (err) {
       console.error("Bookmark error:", err);
 
       setBookmarks((previous) => {
         const restored = { ...previous };
-
         if (wasSaved) restored[key] = true;
         else delete restored[key];
-
         return restored;
       });
 
-      setError("Bookmark save nahi hua. Firebase Rules check karein.");
+      setError("temporary");
     }
   };
 
-  // COMMENTS LOAD
+  // OPEN COMMENTS FOR SELECTED QUESTION
+  const openComments = (question) => {
+    if (!question) return;
+
+    setComments([]);
+    setCommentsError("");
+    setCommentText("");
+    setCommentsQuestion(question);
+    setShowComments(true);
+  };
+
+  // LIVE COMMENTS LOAD
+  // Load the reel's comments and filter by questionId in the browser.
+  // This avoids the Firestore composite-index requirement for
+  // where(questionId) + orderBy(createdAt).
   useEffect(() => {
-    if (!currentQuestion || !showComments) {
+    if (!showComments || !commentsQuestion?.reelId) {
       setComments([]);
+      setCommentsLoading(false);
       return;
     }
 
-    const q = query(
-      collection(db, "learningReels", currentQuestion.reelId, "comments"),
-      where("questionId", "==", currentQuestion.id),
-      orderBy("createdAt", "asc")
+    setCommentsLoading(true);
+    setCommentsError("");
+
+    const commentsRef = collection(
+      db,
+      "learningReels",
+      commentsQuestion.reelId,
+      "comments"
     );
 
     const unsubscribe = onSnapshot(
-      q,
+      commentsRef,
       (snapshot) => {
-        setComments(
-          snapshot.docs.map((item) => ({
+        const loadedComments = snapshot.docs
+          .map((item) => ({
             id: item.id,
             ...item.data()
           }))
-        );
+          .filter(
+            (item) => item.questionId === commentsQuestion.id
+          )
+          .sort((a, b) => {
+            const first = a.createdAt?.toMillis?.() || 0;
+            const second = b.createdAt?.toMillis?.() || 0;
+            return first - second;
+          });
+
+        setComments(loadedComments);
+        setCommentsLoading(false);
+        setCommentsError("");
       },
       (err) => {
         console.error("Comments load error:", err);
+        setCommentsLoading(false);
+        setCommentsError(
+          "Comments load nahi ho paaye. Internet connection check karein."
+        );
       }
     );
 
     return () => unsubscribe();
-  }, [
-    currentQuestion?.reelId,
-    currentQuestion?.id,
-    showComments
-  ]);
+  }, [showComments, commentsQuestion?.reelId, commentsQuestion?.id]);
 
-  // COMMENT SEND
-  const sendComment = async () => {
-    if (!commentText.trim() || !currentQuestion || !uid) return;
+  // SEND COMMENT
+  const sendComment = async (event) => {
+    event?.preventDefault?.();
+
+    if (
+      !commentText.trim() ||
+      !commentsQuestion ||
+      !uid ||
+      sendingComment
+    ) {
+      return;
+    }
 
     const text = commentText.trim();
 
     if (text.length > 500) {
-      alert("Comment 500 characters se chhota rakhein.");
+      setCommentsError("Comment 500 characters se chhota rakhein.");
       return;
     }
 
+    setSendingComment(true);
+    setCommentsError("");
+
     try {
       await addDoc(
-        collection(db, "learningReels", currentQuestion.reelId, "comments"),
+        collection(
+          db,
+          "learningReels",
+          commentsQuestion.reelId,
+          "comments"
+        ),
         {
           studentUid: uid,
           studentName,
-          questionId: currentQuestion.id,
+          questionId: commentsQuestion.id,
           text,
           createdAt: serverTimestamp()
         }
@@ -548,12 +578,16 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
 
       setCommentText("");
     } catch (err) {
-      console.error("Comment error:", err);
-      alert("Comment save nahi hua. Firebase Rules check karein.");
+      console.error("Comment send error:", err);
+      setCommentsError(
+        "Comment send nahi hua. Thodi der baad dobara try karein."
+      );
+    } finally {
+      setSendingComment(false);
     }
   };
 
-  // ACTIVE CARD DETECT
+  // INSTAGRAM STYLE ACTIVE REEL DETECTION
   useEffect(() => {
     const container = feedRef.current;
 
@@ -562,18 +596,16 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
             const index = Number(entry.target.dataset.index);
 
-            if (Number.isInteger(index)) {
-              setActiveIndex(index);
-            }
+            if (Number.isInteger(index)) setActiveIndex(index);
           }
         });
       },
       {
         root: container,
-        threshold: 0.6
+        threshold: [0.6, 0.8, 1]
       }
     );
 
@@ -584,10 +616,9 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     return () => observer.disconnect();
   }, [feedQuestions]);
 
-  // QUESTION CHANGE HONE PAR SONG CHANGE
+  // CHANGE MUSIC WITH QUESTION
   useEffect(() => {
     const audio = audioRef.current;
-
     if (!audio) return;
 
     audio.pause();
@@ -595,25 +626,17 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
 
     if (musicOn && currentQuestion?.songUrl) {
       audio.src = currentQuestion.songUrl;
-
       audio.play().catch((err) => {
         console.log("Audio playback blocked:", err);
       });
     }
 
-    return () => {
-      audio.pause();
-    };
-  }, [
-    musicOn,
-    currentQuestion?.songUrl,
-    currentQuestion?.id
-  ]);
+    return () => audio.pause();
+  }, [musicOn, currentQuestion?.songUrl, currentQuestion?.id]);
 
   // MUSIC ON/OFF
   const toggleMusic = async () => {
     const audio = audioRef.current;
-
     if (!audio) return;
 
     if (musicOn) {
@@ -635,27 +658,26 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     }
   };
 
-  // NEXT QUESTION
-  const scrollToNext = () => {
-    const element = cardRefs.current[activeIndex + 1];
+  // NEXT / PREVIOUS
+  const scrollToIndex = (index) => {
+    const element = cardRefs.current[index];
+    if (!element) return;
 
-    if (element) {
-      element.scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-      });
+    element.scrollIntoView({
+      behavior: "smooth",
+      block: "start"
+    });
+  };
+
+  const scrollToNext = () => {
+    if (activeIndex < feedQuestions.length - 1) {
+      scrollToIndex(activeIndex + 1);
     }
   };
 
-  // PREVIOUS QUESTION
   const scrollToPrevious = () => {
-    const element = cardRefs.current[activeIndex - 1];
-
-    if (element) {
-      element.scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-      });
+    if (activeIndex > 0) {
+      scrollToIndex(activeIndex - 1);
     }
   };
 
@@ -675,7 +697,7 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     return (
       <div style={styles.center}>
         <h2>⚠️ Student Login</h2>
-        <p>{error || "Student login nahi mila. Dobara login karein."}</p>
+        <p>Student login nahi mila. Dobara login karein.</p>
         <button style={styles.goldButton} onClick={onDashboard}>
           Student Dashboard
         </button>
@@ -683,12 +705,12 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
     );
   }
 
-  // REELS ERROR
-  if (error && !reels.length) {
+  // REELS LOAD ERROR
+  if (error === "reels" && !reels.length) {
     return (
       <div style={styles.center}>
         <h2>⚠️ Learning Reels</h2>
-        <p>{error}</p>
+        <p>{friendlyError}</p>
         <button style={styles.goldButton} onClick={onHome}>
           ← Home
         </button>
@@ -743,14 +765,12 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
           {musicOn ? "🔊 Music On" : "🔇 Music Off"}
         </button>
 
-        <span style={styles.feedHint}>
-          Scroll karke next question dekhein ↓
-        </span>
+        <span style={styles.feedHint}>↑ Swipe up for next question</span>
       </div>
 
-      {error && (
+      {error === "temporary" && (
         <div style={styles.notice}>
-          {error}
+          <span>{friendlyError}</span>
           <button
             type="button"
             onClick={() => setError("")}
@@ -778,8 +798,14 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
               style={styles.card}
             >
               <div style={styles.cardContent}>
-                <div style={styles.topicBadge}>
-                  🧠 {question.topic || question.reelTitle}
+                <div style={styles.topCardLine}>
+                  <div style={styles.topicBadge}>
+                    🧠 {question.topic || question.reelTitle}
+                  </div>
+
+                  <span style={styles.questionCount}>
+                    {index + 1} / {feedQuestions.length}
+                  </span>
                 </div>
 
                 <h1 style={styles.question}>{question.question}</h1>
@@ -859,10 +885,9 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
                   </div>
                 )}
 
-                {/* LIVE REEL COUNTERS */}
                 <div style={styles.statsBar}>
                   <span>❤️ {stats.likes || 0} Likes</span>
-                  <span>🔖 {stats.bookmarks || 0} Students Saved</span>
+                  <span>🔖 {stats.bookmarks || 0} Saved</span>
                   <span>💬 {stats.comments || 0} Comments</span>
                   <span>🎓 {stats.completions || 0} Completed</span>
                 </div>
@@ -887,47 +912,11 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
                   <button
                     type="button"
                     style={styles.socialButton}
-                    onClick={() => {
-                      setShowComments((previous) => !previous);
-                      setCommentText("");
-                    }}
+                    onClick={() => openComments(question)}
                   >
                     💬 Comments
                   </button>
                 </div>
-
-                {showComments && index === activeIndex && (
-                  <div style={styles.commentsBox}>
-                    <h3>💬 Students ke Comments</h3>
-
-                    {comments.length === 0 && (
-                      <p>Abhi koi comment nahi hai. Pehle comment karein!</p>
-                    )}
-
-                    {comments.map((comment) => (
-                      <div key={comment.id} style={styles.comment}>
-                        <strong>{comment.studentName || "Student"}</strong>
-                        <p>{comment.text}</p>
-                      </div>
-                    ))}
-
-                    <textarea
-                      style={styles.commentInput}
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      placeholder="Apna comment likhein..."
-                      maxLength={500}
-                    />
-
-                    <button
-                      type="button"
-                      style={styles.goldButton}
-                      onClick={sendComment}
-                    >
-                      Send Comment
-                    </button>
-                  </div>
-                )}
 
                 <div style={styles.bottomActions}>
                   <button
@@ -953,6 +942,108 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
           );
         })}
       </main>
+
+      {/* INSTAGRAM STYLE COMMENTS BOTTOM SHEET */}
+      {showComments && commentsQuestion && (
+        <div
+          style={styles.commentsOverlay}
+          onClick={() => setShowComments(false)}
+        >
+          <section
+            style={styles.commentsSheet}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div style={styles.sheetHandleArea}>
+              <div style={styles.sheetHandle} />
+            </div>
+
+            <div style={styles.sheetHeader}>
+              <div>
+                <h2 style={styles.sheetTitle}>💬 Comments</h2>
+                <p style={styles.sheetSubtitle}>
+                  {commentsQuestion.topic ||
+                    commentsQuestion.reelTitle ||
+                    "Learning Question"}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                style={styles.sheetClose}
+                onClick={() => setShowComments(false)}
+                aria-label="Close comments"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={styles.commentsList}>
+              {commentsLoading && (
+                <div style={styles.commentsEmpty}>
+                  Comments load ho rahe hain...
+                </div>
+              )}
+
+              {!commentsLoading && commentsError && (
+                <div style={styles.commentsError}>
+                  {commentsError}
+                </div>
+              )}
+
+              {!commentsLoading &&
+                !commentsError &&
+                comments.length === 0 && (
+                  <div style={styles.commentsEmpty}>
+                    <div style={{ fontSize: 36 }}>💬</div>
+                    <strong>Abhi koi comment nahi hai</strong>
+                    <p>Pehla comment aap karein!</p>
+                  </div>
+                )}
+
+              {comments.map((comment) => (
+                <div key={comment.id} style={styles.comment}>
+                  <div style={styles.commentAvatar}>
+                    {(comment.studentName || "S")
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase()}
+                  </div>
+
+                  <div style={styles.commentBody}>
+                    <strong>
+                      {comment.studentName || "Student"}
+                    </strong>
+                    <p>{comment.text}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <form style={styles.commentForm} onSubmit={sendComment}>
+              <textarea
+                style={styles.commentInput}
+                value={commentText}
+                onChange={(event) => setCommentText(event.target.value)}
+                placeholder="Apna comment likhein..."
+                maxLength={500}
+                rows={2}
+              />
+
+              <button
+                type="submit"
+                style={styles.sendButton}
+                disabled={!commentText.trim() || sendingComment}
+              >
+                {sendingComment ? "Sending..." : "Send ➤"}
+              </button>
+            </form>
+
+            <div style={styles.sheetFooter}>
+              Be respectful. Keep the discussion educational.
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -960,6 +1051,7 @@ function StudentLearningReels({ student, onHome, onDashboard }) {
 const styles = {
   page: {
     height: "100vh",
+    height: "100dvh",
     background: "#07111f",
     color: "#fff",
     fontFamily: "Arial, sans-serif",
@@ -969,6 +1061,7 @@ const styles = {
   },
 
   header: {
+    flex: "0 0 auto",
     minHeight: 65,
     display: "flex",
     justifyContent: "space-between",
@@ -995,10 +1088,12 @@ const styles = {
     color: "#fff",
     border: "1px solid #3b617d",
     borderRadius: 9,
-    cursor: "pointer"
+    cursor: "pointer",
+    whiteSpace: "nowrap"
   },
 
   topActions: {
+    flex: "0 0 auto",
     padding: "9px 14px",
     display: "flex",
     justifyContent: "space-between",
@@ -1031,6 +1126,7 @@ const styles = {
   },
 
   notice: {
+    flex: "0 0 auto",
     padding: 10,
     background: "#633b20",
     color: "#fff1d5",
@@ -1048,21 +1144,30 @@ const styles = {
   },
 
   feed: {
-    flex: 1,
+    flex: "1 1 0",
     minHeight: 0,
+    width: "100%",
     overflowY: "auto",
+    overflowX: "hidden",
     scrollSnapType: "y mandatory",
+    scrollSnapStop: "always",
     overscrollBehaviorY: "contain",
-    WebkitOverflowScrolling: "touch"
+    WebkitOverflowScrolling: "touch",
+    scrollBehavior: "smooth",
+    touchAction: "pan-y"
   },
 
   card: {
+    width: "100%",
+    height: "100%",
     minHeight: "100%",
+    flex: "0 0 100%",
     scrollSnapAlign: "start",
+    scrollSnapStop: "always",
     display: "flex",
     justifyContent: "center",
-    alignItems: "flex-start",
-    padding: "22px 15px 35px",
+    alignItems: "center",
+    padding: "15px 15px 22px",
     boxSizing: "border-box",
     background:
       "radial-gradient(circle at top right,#173d59 0%,#10253c 45%,#07111f 100%)",
@@ -1072,7 +1177,16 @@ const styles = {
   cardContent: {
     width: "100%",
     maxWidth: 760,
-    margin: "auto"
+    margin: "auto",
+    paddingBottom: 10,
+    boxSizing: "border-box"
+  },
+
+  topCardLine: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8
   },
 
   topicBadge: {
@@ -1083,26 +1197,35 @@ const styles = {
     border: "1px solid #497493",
     borderRadius: 25,
     fontSize: 12,
-    fontWeight: "bold"
+    fontWeight: "bold",
+    maxWidth: "80%",
+    overflowWrap: "anywhere"
+  },
+
+  questionCount: {
+    color: "#c5d9e9",
+    fontSize: 12,
+    whiteSpace: "nowrap"
   },
 
   question: {
-    fontSize: "clamp(22px,4vw,34px)",
-    lineHeight: 1.5,
-    margin: "25px 0 12px",
+    fontSize: "clamp(20px,4vw,32px)",
+    lineHeight: 1.4,
+    margin: "20px 0 10px",
     color: "#fff",
     overflowWrap: "anywhere"
   },
 
   instruction: {
     color: "#b8cee1",
-    fontSize: 13
+    fontSize: 13,
+    margin: "8px 0"
   },
 
   options: {
     display: "grid",
-    gap: 12,
-    marginTop: 20
+    gap: 10,
+    marginTop: 16
   },
 
   option: {
@@ -1110,7 +1233,7 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: 12,
-    padding: "15px",
+    padding: "12px 14px",
     borderRadius: 13,
     border: "1px solid #41617d",
     background: "#19344e",
@@ -1125,8 +1248,8 @@ const styles = {
   },
 
   optionLetter: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     flexShrink: 0,
     borderRadius: "50%",
     display: "grid",
@@ -1141,7 +1264,7 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: 12,
-    padding: "15px",
+    padding: "12px 14px",
     borderRadius: 13,
     border: "2px solid #42d69c",
     background: "#14523e",
@@ -1155,7 +1278,7 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: 12,
-    padding: "15px",
+    padding: "12px 14px",
     borderRadius: 13,
     border: "2px solid #ff7777",
     background: "#662d37",
@@ -1165,28 +1288,30 @@ const styles = {
   },
 
   correctFeedback: {
-    marginTop: 20,
-    padding: 17,
+    marginTop: 14,
+    padding: 14,
     borderRadius: 14,
     background: "#124a39",
     border: "1px solid #43d49d",
     color: "#e0fff1",
-    lineHeight: 1.6
+    lineHeight: 1.5,
+    fontSize: 13
   },
 
   wrongFeedback: {
-    marginTop: 20,
-    padding: 17,
+    marginTop: 14,
+    padding: 14,
     borderRadius: 14,
     background: "#562b37",
     border: "1px solid #ff7777",
     color: "#ffe5e5",
-    lineHeight: 1.6
+    lineHeight: 1.5,
+    fontSize: 13
   },
 
   explanation: {
-    marginTop: 12,
-    padding: 12,
+    marginTop: 10,
+    padding: 11,
     borderRadius: 10,
     background: "#102b3d"
   },
@@ -1194,71 +1319,48 @@ const styles = {
   statsBar: {
     display: "flex",
     flexWrap: "wrap",
-    gap: 10,
-    marginTop: 18,
-    padding: "12px 14px",
+    gap: 8,
+    marginTop: 13,
+    padding: "10px 12px",
     background: "#0b1d30",
     border: "1px solid #355b79",
     borderRadius: 12,
     color: "#dcecff",
-    fontSize: 12,
+    fontSize: 11,
     justifyContent: "space-around"
   },
 
   socialActions: {
     display: "flex",
     flexWrap: "wrap",
-    gap: 9,
-    marginTop: 14
+    gap: 8,
+    marginTop: 11
   },
 
   socialButton: {
-    padding: "10px 15px",
+    padding: "10px 14px",
+    minHeight: 40,
     borderRadius: 25,
     background: "#18354e",
     color: "#f6d477",
     border: "1px solid #426987",
-    cursor: "pointer"
-  },
-
-  commentsBox: {
-    marginTop: 16,
-    padding: 15,
-    background: "#10263b",
-    border: "1px solid #355b79",
-    borderRadius: 13,
-    lineHeight: 1.5
-  },
-
-  comment: {
-    padding: 10,
-    marginTop: 8,
-    background: "#1b3a54",
-    borderRadius: 9,
-    overflowWrap: "anywhere"
-  },
-
-  commentInput: {
-    width: "100%",
-    minHeight: 65,
-    boxSizing: "border-box",
-    padding: 12,
-    margin: "10px 0",
-    background: "#071a2b",
-    border: "1px solid #41617d",
-    borderRadius: 9,
-    color: "#fff"
+    cursor: "pointer",
+    fontSize: 12,
+    touchAction: "manipulation",
+    position: "relative",
+    zIndex: 5,
+    pointerEvents: "auto"
   },
 
   bottomActions: {
     display: "flex",
     justifyContent: "space-between",
     gap: 12,
-    marginTop: 24
+    marginTop: 15
   },
 
   secondaryButton: {
-    padding: "12px 18px",
+    padding: "11px 17px",
     borderRadius: 25,
     background: "#18354e",
     color: "#fff",
@@ -1267,13 +1369,196 @@ const styles = {
   },
 
   goldButton: {
-    padding: "12px 20px",
+    padding: "11px 19px",
     borderRadius: 25,
     background: "linear-gradient(90deg,#e5b64f,#ffe29a)",
     color: "#132238",
     border: "none",
     fontWeight: "bold",
     cursor: "pointer"
+  },
+
+  // COMMENTS BOTTOM SHEET
+  commentsOverlay: {
+    position: "fixed",
+    inset: 0,
+    zIndex: 99999,
+    background: "rgba(0,0,0,0.68)",
+    display: "flex",
+    alignItems: "flex-end",
+    justifyContent: "center",
+    padding: 0,
+    pointerEvents: "auto"
+  },
+
+  commentsSheet: {
+    width: "100%",
+    maxWidth: 760,
+    height: "min(72dvh, 650px)",
+    minHeight: 300,
+    background: "#10263b",
+    color: "#fff",
+    borderRadius: "22px 22px 0 0",
+    border: "1px solid #41617d",
+    borderBottom: "none",
+    boxShadow: "0 -12px 45px rgba(0,0,0,0.45)",
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+    animation: "commentsSlideUp 0.25s ease-out",
+    pointerEvents: "auto"
+  },
+
+  sheetHandleArea: {
+    width: "100%",
+    display: "flex",
+    justifyContent: "center",
+    padding: "11px 0 5px",
+    flex: "0 0 auto"
+  },
+
+  sheetHandle: {
+    width: 42,
+    height: 5,
+    borderRadius: 10,
+    background: "#7890a5"
+  },
+
+  sheetHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: "10px 18px 13px",
+    borderBottom: "1px solid #35536c",
+    flex: "0 0 auto"
+  },
+
+  sheetTitle: {
+    margin: 0,
+    fontSize: 20,
+    color: "#f6d477"
+  },
+
+  sheetSubtitle: {
+    margin: "5px 0 0",
+    fontSize: 12,
+    color: "#b8cee1"
+  },
+
+  sheetClose: {
+    width: 38,
+    height: 38,
+    borderRadius: "50%",
+    border: "1px solid #54728b",
+    background: "#1b3a54",
+    color: "#fff",
+    fontSize: 19,
+    cursor: "pointer",
+    touchAction: "manipulation"
+  },
+
+  commentsList: {
+    flex: "1 1 auto",
+    minHeight: 0,
+    overflowY: "auto",
+    padding: "14px 17px",
+    WebkitOverflowScrolling: "touch"
+  },
+
+  commentsEmpty: {
+    minHeight: 130,
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    textAlign: "center",
+    color: "#c6d7e6",
+    fontSize: 14
+  },
+
+  commentsError: {
+    padding: 12,
+    background: "#562b37",
+    border: "1px solid #ff7777",
+    borderRadius: 10,
+    color: "#ffe5e5",
+    fontSize: 13
+  },
+
+  comment: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: "11px 0",
+    borderBottom: "1px solid #29465f"
+  },
+
+  commentAvatar: {
+    width: 36,
+    height: 36,
+    flex: "0 0 36px",
+    borderRadius: "50%",
+    display: "grid",
+    placeItems: "center",
+    background: "#e8c568",
+    color: "#10263b",
+    fontWeight: "bold",
+    fontSize: 16
+  },
+
+  commentBody: {
+    flex: 1,
+    minWidth: 0,
+    overflowWrap: "anywhere"
+  },
+
+  commentForm: {
+    display: "flex",
+    alignItems: "flex-end",
+    gap: 9,
+    padding: "12px 14px",
+    background: "#0b1d30",
+    borderTop: "1px solid #35536c",
+    flex: "0 0 auto"
+  },
+
+  commentInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 45,
+    maxHeight: 100,
+    resize: "vertical",
+    boxSizing: "border-box",
+    padding: 12,
+    background: "#071a2b",
+    border: "1px solid #41617d",
+    borderRadius: 13,
+    color: "#fff",
+    fontFamily: "Arial, sans-serif",
+    fontSize: 14
+  },
+
+  sendButton: {
+    padding: "13px 16px",
+    minHeight: 45,
+    borderRadius: 13,
+    background: "linear-gradient(90deg,#e5b64f,#ffe29a)",
+    color: "#132238",
+    border: "none",
+    fontWeight: "bold",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    touchAction: "manipulation"
+  },
+
+  sheetFooter: {
+    padding: "7px 12px 10px",
+    textAlign: "center",
+    fontSize: 10,
+    color: "#8fa9be",
+    background: "#0b1d30",
+    flex: "0 0 auto"
   },
 
   center: {

@@ -1655,3 +1655,226 @@ button {
   height: 100%;
   object-fit: contain;
 }
+
+/* =========================================
+   STAR RAHMAT CLASSES - PREMIUM HERO DESIGN
+   ========================================= */
+
+.hero-banner {
+  min-height: 550px;
+  padding: 25px 2% 0;
+  display: grid;
+  grid-template-columns: minmax(190px, 25%) minmax(0, 42%) minmax(240px, 33%);
+  align-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 82% 45%, rgba(35, 86, 150, 0.48), transparent 42%),
+    linear-gradient(120deg, #06152f 0%, #0a2450 52%, #07172f 100%);
+  border-bottom: 4px solid #e7c34d;
+}
+
+.hero-logo-side {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+}
+
+.hero-main-logo {
+  width: min(90%, 280px);
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 50%;
+  border: 4px solid #ffe18a;
+  box-shadow: 0 0 25px rgba(255, 205, 75, 0.35);
+}
+
+.hero-center {
+  text-align: center;
+  padding: 15px;
+  min-width: 0;
+}
+
+.hero-title {
+  color: #ffdc75;
+  text-shadow: 0 3px 15px rgba(255, 193, 55, 0.25);
+  letter-spacing: 1px;
+}
+
+.hero-teacher-side {
+  position: relative;
+  min-width: 0;
+  min-height: 500px;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  overflow: visible;
+  background: transparent;
+}
+
+.hero-teacher-photo {
+  display: block;
+  width: 100%;
+  height: 510px;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35));
+}
+
+.hero-teacher-label {
+  position: absolute;
+  right: 3%;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 9px 17px;
+  color: #fff;
+  text-align: center;
+  background: rgba(5, 20, 44, 0.88);
+  border: 1px solid #e7c34d;
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+}
+
+.hero-teacher-label strong {
+  color: #ffdc75;
+  font-size: 17px;
+  letter-spacing: 1px;
+}
+
+.hero-teacher-label span {
+  font-size: 13px;
+}
+
+.hero-dream {
+  position: absolute;
+  top: 18px;
+  right: 5%;
+  z-index: 2;
+  color: #ffe18a;
+  font-weight: 700;
+  text-shadow: 0 2px 8px #000;
+}
+
+/* Tablet */
+@media (max-width: 900px) {
+  .hero-banner {
+    min-height: 430px;
+    grid-template-columns: 23% 45% 32%;
+    padding: 18px 1% 0;
+  }
+
+  .hero-main-logo {
+    width: 95%;
+  }
+
+  .hero-teacher-side {
+    min-height: 400px;
+  }
+
+  .hero-teacher-photo {
+    height: 410px;
+  }
+
+  .hero-teacher-label {
+    right: 0;
+    padding: 7px 10px;
+  }
+}
+
+/* Mobile */
+@media (max-width: 600px) {
+  .hero-banner {
+    min-height: auto;
+    padding: 14px 10px 0;
+    grid-template-columns: 25% 75%;
+    align-items: center;
+    row-gap: 0;
+  }
+
+  .hero-logo-side {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .hero-main-logo {
+    width: 95%;
+    border-width: 2px;
+  }
+
+  .hero-center {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 8px 4px;
+  }
+
+  .hero-title {
+    font-size: clamp(23px, 6vw, 36px);
+    line-height: 1.15;
+  }
+
+  .hero-teacher-side {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    height: 290px;
+    min-height: 290px;
+    margin-top: 5px;
+  }
+
+  .hero-teacher-photo {
+    width: auto;
+    max-width: 92%;
+    height: 285px;
+    object-fit: contain;
+    object-position: center bottom;
+  }
+
+  .hero-dream {
+    top: 8px;
+    right: 5%;
+    font-size: 12px;
+  }
+
+  .hero-teacher-label {
+    right: 2%;
+    bottom: 7px;
+    padding: 6px 10px;
+  }
+
+  .hero-teacher-label strong {
+    font-size: 14px;
+  }
+
+  .hero-teacher-label span {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 360px) {
+  .hero-banner {
+    grid-template-columns: 23% 77%;
+  }
+
+  .hero-title {
+    font-size: 22px;
+  }
+
+  .hero-teacher-side {
+    height: 260px;
+    min-height: 260px;
+  }
+
+  .hero-teacher-photo {
+    height: 255px;
+  }
+}

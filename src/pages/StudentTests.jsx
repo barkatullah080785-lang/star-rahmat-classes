@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import {
   collection,
-  getDocs,
   query,
   where,
   addDoc,
@@ -11,7 +10,10 @@ import {
 } from "firebase/firestore";
 import { db, auth } from "../firebase";
 
-// Student aur Rahmat Sir ke beech Doubt Chat
+// -----------------------------------------
+// STUDENT - RAHMAT SIR DOUBT CHAT
+// -----------------------------------------
+
 function DoubtChat({ selectedResult }) {
   const [doubts, setDoubts] = useState([]);
   const [doubtText, setDoubtText] = useState("");
@@ -19,17 +21,18 @@ function DoubtChat({ selectedResult }) {
   const [sending, setSending] = useState(false);
   const [doubtError, setDoubtError] = useState("");
 
-  const student = auth.currentUser;
-  const studentUid = student?.uid;
+  const studentUid = auth.currentUser?.uid;
   const testId = selectedResult?.testId;
 
   useEffect(() => {
     if (!studentUid || !testId) {
+      setDoubts([]);
       setDoubtsLoading(false);
       return;
     }
 
     setDoubtsLoading(true);
+    setDoubtError("");
 
     const q = query(
       collection(db, "doubts"),
@@ -55,7 +58,7 @@ function DoubtChat({ selectedResult }) {
         setDoubtsLoading(false);
       },
       error => {
-        console.error(error);
+        console.error("Doubt listener error:", error);
         setDoubtError("Messages load nahi hue: " + error.message);
         setDoubtsLoading(false);
       }
@@ -64,7 +67,7 @@ function DoubtChat({ selectedResult }) {
     return () => unsubscribe();
   }, [studentUid, testId]);
 
-  const sendDoubt = async (e) => {
+  const sendDoubt = async e => {
     e.preventDefault();
 
     const text = doubtText.trim();
@@ -229,81 +232,136 @@ function DoubtChat({ selectedResult }) {
   );
 }
 
+// -----------------------------------------
+// STUDENT TESTS
+// -----------------------------------------
+
 function StudentTests({ onBack }) {
   const [tests, setTests] = useState([]);
   const [results, setResults] = useState([]);
+
   const [loading, setLoading] = useState(true);
-  const [resultsLoading, setResultsLoading] = useState(false);
+  const [resultsLoading, setResultsLoading] = useState(true);
+
   const [activeTest, setActiveTest] = useState(null);
   const [selectedResult, setSelectedResult] = useState(null);
+
   const [answers, setAnswers] = useState({});
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
+
   const [submitting, setSubmitting] = useState(false);
   const [section, setSection] = useState("tests");
 
-  const loadTests = async () => {
-    try {
-      const q = query(
-        collection(db, "tests"),
-        where("status", "==", "published"),
-        where("type", "==", "cbt"),
-        where("answerKeySeparated", "==", true)
-      );
+  const studentUid = auth.currentUser?.uid;
 
-      const snapshot = await getDocs(q);
+  // -----------------------------------------
+  // LIVE AVAILABLE TESTS
+  // -----------------------------------------
 
-      setTests(snapshot.docs.map(item => ({
-        id: item.id,
-        ...item.data()
-      })));
-    } catch (error) {
-      console.error(error);
-      alert("Tests load nahi ho paaye: " + error.message);
-    } finally {
+  useEffect(() => {
+    if (!studentUid) {
+      setTests([]);
       setLoading(false);
+      return;
     }
-  };
 
-  const loadResults = async () => {
-    const student = auth.currentUser;
-    if (!student) return;
+    setLoading(true);
+
+    const q = query(
+      collection(db, "tests"),
+      where("status", "==", "published"),
+      where("type", "==", "cbt"),
+      where("answerKeySeparated", "==", true)
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      snapshot => {
+        const data = snapshot.docs.map(item => ({
+          id: item.id,
+          ...item.data()
+        }));
+
+        setTests(data);
+        setLoading(false);
+      },
+      error => {
+        console.error("Tests listener error:", error);
+        setLoading(false);
+        alert("Tests load nahi ho paaye: " + error.message);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [studentUid]);
+
+  // -----------------------------------------
+  // LIVE STUDENT RESULTS
+  // -----------------------------------------
+
+  useEffect(() => {
+    if (!studentUid) {
+      setResults([]);
+      setResultsLoading(false);
+      return;
+    }
 
     setResultsLoading(true);
 
-    try {
-      const q = query(
-        collection(db, "testAttempts"),
-        where("studentUid", "==", student.uid)
-      );
+    const q = query(
+      collection(db, "testAttempts"),
+      where("studentUid", "==", studentUid)
+    );
 
-      const snapshot = await getDocs(q);
+    const unsubscribe = onSnapshot(
+      q,
+      snapshot => {
+        const data = snapshot.docs.map(item => ({
+          id: item.id,
+          ...item.data()
+        }));
 
-      const data = snapshot.docs.map(item => ({
-        id: item.id,
-        ...item.data()
-      }));
+        data.sort((a, b) =>
+          (b.submittedAt?.seconds || 0) -
+          (a.submittedAt?.seconds || 0)
+        );
 
-      data.sort((a, b) =>
-        (b.submittedAt?.seconds || 0) -
-        (a.submittedAt?.seconds || 0)
-      );
+        setResults(data);
+        setResultsLoading(false);
+      },
+      error => {
+        console.error("Results listener error:", error);
+        setResultsLoading(false);
+        alert("Results load nahi hue: " + error.message);
+      }
+    );
 
-      setResults(data);
-    } catch (error) {
-      console.error(error);
-      alert("Results load nahi hue: " + error.message);
-    } finally {
-      setResultsLoading(false);
-    }
-  };
+    return () => unsubscribe();
+  }, [studentUid]);
+
+  // Selected result ko bhi live update karein.
+  // Admin result publish karega to open result screen par bhi change dikhega.
 
   useEffect(() => {
-    loadTests();
-    loadResults();
-  }, []);
+    if (!selectedResult) return;
 
-  const getQuestionLimit = (subject) => {
+    const updatedResult = results.find(
+      item => item.id === selectedResult.id
+    );
+
+    if (updatedResult) {
+      setSelectedResult(updatedResult);
+    } else {
+      setSelectedResult(null);
+    }
+  }, [results]);
+
+  // -----------------------------------------
+  // QUESTION LIMIT
+  // -----------------------------------------
+
+  const getQuestionLimit = subject => {
     const name = (subject || "").toLowerCase();
 
     if (
@@ -317,24 +375,34 @@ function StudentTests({ onBack }) {
     return 50;
   };
 
-  const startTest = (test) => {
+  // -----------------------------------------
+  // START TEST
+  // -----------------------------------------
+
+  const startTest = test => {
     if (!test.questions || test.questions.length === 0) {
       alert("Is test mein questions nahi mile.");
       return;
     }
 
     const subject = (test.subject || "").toLowerCase();
+
     const isMaths =
       subject.includes("math") ||
       subject.includes("गणित");
 
     const minutesPerQuestion = isMaths ? 1.5 : 1.25;
+
     const duration = Math.round(
       test.questions.length * minutesPerQuestion * 60
     );
 
+    // Active test ka snapshot yahan set hota hai.
+    // Live test list update hone par running test nahi badlega.
+
     setActiveTest({
       ...test,
+      questions: [...test.questions],
       durationSeconds: duration,
       maxAnswers: getQuestionLimit(test.subject)
     });
@@ -346,6 +414,10 @@ function StudentTests({ onBack }) {
 
   const answeredCount = Object.keys(answers).length;
 
+  // -----------------------------------------
+  // SUBMIT TEST
+  // -----------------------------------------
+
   const submitTest = async (automatic = false) => {
     if (!activeTest || submitting) return;
 
@@ -353,6 +425,7 @@ function StudentTests({ onBack }) {
       const confirmed = window.confirm(
         "Kya aap test submit karna chahte hain?"
       );
+
       if (!confirmed) return;
     }
 
@@ -392,7 +465,10 @@ function StudentTests({ onBack }) {
       setAnswers({});
       setRemainingSeconds(0);
       setSection("results");
-      await loadResults();
+
+      // Results listener automatically new submission receive karega.
+      // Manual getDocs ki zaroorat nahi hai.
+
     } catch (error) {
       console.error(error);
       alert("Test submit nahi hua: " + error.message);
@@ -400,6 +476,10 @@ function StudentTests({ onBack }) {
       setSubmitting(false);
     }
   };
+
+  // -----------------------------------------
+  // TEST TIMER
+  // -----------------------------------------
 
   useEffect(() => {
     if (!activeTest || remainingSeconds <= 0) return;
@@ -417,10 +497,16 @@ function StudentTests({ onBack }) {
     }
   }, [remainingSeconds, activeTest, submitting]);
 
-  const formatTime = (seconds) => {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
+  // -----------------------------------------
+  // TIME FORMAT
+  // -----------------------------------------
+
+  const formatTime = seconds => {
+    const safeSeconds = Math.max(0, seconds || 0);
+
+    const hours = Math.floor(safeSeconds / 3600);
+    const minutes = Math.floor((safeSeconds % 3600) / 60);
+    const secs = safeSeconds % 60;
 
     return [
       String(hours).padStart(2, "0"),
@@ -429,11 +515,20 @@ function StudentTests({ onBack }) {
     ].join(":");
   };
 
-  const selectAnswer = (option) => {
-    const questionIndex = currentQuestion;
-    const alreadyAnswered = answers[questionIndex] !== undefined;
+  // -----------------------------------------
+  // SELECT ANSWER
+  // -----------------------------------------
 
-    if (!alreadyAnswered && answeredCount >= activeTest.maxAnswers) {
+  const selectAnswer = option => {
+    const questionIndex = currentQuestion;
+
+    const alreadyAnswered =
+      answers[questionIndex] !== undefined;
+
+    if (
+      !alreadyAnswered &&
+      answeredCount >= activeTest.maxAnswers
+    ) {
       alert(
         "Aap maximum " +
         activeTest.maxAnswers +
@@ -448,6 +543,10 @@ function StudentTests({ onBack }) {
     }));
   };
 
+  // -----------------------------------------
+  // ERASE ANSWER
+  // -----------------------------------------
+
   const eraseAnswer = () => {
     setAnswers(previous => {
       const updated = { ...previous };
@@ -456,7 +555,11 @@ function StudentTests({ onBack }) {
     });
   };
 
-  const getOptions = (options) => {
+  // -----------------------------------------
+  // OPTIONS FORMAT
+  // -----------------------------------------
+
+  const getOptions = options => {
     if (Array.isArray(options)) {
       return options.map((option, index) => ({
         key: ["A", "B", "C", "D"][index],
@@ -478,8 +581,13 @@ function StudentTests({ onBack }) {
     border: "1px solid #ccc"
   };
 
+  // -----------------------------------------
+  // ACTIVE TEST SCREEN
+  // -----------------------------------------
+
   if (activeTest) {
     const question = activeTest.questions[currentQuestion];
+
     const options = getOptions(question.options);
 
     return (
@@ -583,14 +691,17 @@ function StudentTests({ onBack }) {
             </button>
           ))}
 
-          <button onClick={eraseAnswer} style={{
-            padding: "10px 15px",
-            marginTop: "10px",
-            background: "#a83d3d",
-            color: "white",
-            border: "none",
-            borderRadius: "7px"
-          }}>
+          <button
+            onClick={eraseAnswer}
+            style={{
+              padding: "10px 15px",
+              marginTop: "10px",
+              background: "#a83d3d",
+              color: "white",
+              border: "none",
+              borderRadius: "7px"
+            }}
+          >
             Erase Answer
           </button>
         </div>
@@ -610,7 +721,9 @@ function StudentTests({ onBack }) {
           </button>
 
           <button
-            disabled={currentQuestion === activeTest.questions.length - 1}
+            disabled={
+              currentQuestion === activeTest.questions.length - 1
+            }
             onClick={() => setCurrentQuestion(p => p + 1)}
           >
             Next
@@ -633,6 +746,10 @@ function StudentTests({ onBack }) {
       </div>
     );
   }
+
+  // -----------------------------------------
+  // SELECTED RESULT DETAIL SCREEN
+  // -----------------------------------------
 
   if (selectedResult) {
     return (
@@ -671,27 +788,36 @@ function StudentTests({ onBack }) {
               <h2 style={{ color: "#f5c451" }}>
                 Marks: {selectedResult.score}/{selectedResult.totalMarks}
               </h2>
+
               <h2>{selectedResult.percentage}%</h2>
+
               <p>Correct: {selectedResult.correctCount}</p>
               <p>Wrong: {selectedResult.wrongCount}</p>
               <p>Unanswered: {selectedResult.unansweredCount}</p>
+
               <p>
-                Time Taken: {formatTime(selectedResult.timeTakenSeconds || 0)}
+                Time Taken:{" "}
+                {formatTime(selectedResult.timeTakenSeconds || 0)}
               </p>
             </div>
 
-            <h2 style={{ marginTop: "25px" }}>Question-wise Review</h2>
+            <h2 style={{ marginTop: "25px" }}>
+              Question-wise Review
+            </h2>
 
             {(selectedResult.review || []).map((item, index) => (
-              <div key={index} style={{
-                background: "#1c2b4b",
-                padding: "18px",
-                marginTop: "14px",
-                borderRadius: "10px",
-                borderLeft: item.isCorrect
-                  ? "5px solid #20b36b"
-                  : "5px solid #dc5555"
-              }}>
+              <div
+                key={index}
+                style={{
+                  background: "#1c2b4b",
+                  padding: "18px",
+                  marginTop: "14px",
+                  borderRadius: "10px",
+                  borderLeft: item.isCorrect
+                    ? "5px solid #20b36b"
+                    : "5px solid #dc5555"
+                }}
+              >
                 <h3>Q{index + 1}. {item.question}</h3>
 
                 <p>
@@ -706,11 +832,14 @@ function StudentTests({ onBack }) {
                   color: item.isCorrect ? "#55df9c" : "#ff8585",
                   fontWeight: "bold"
                 }}>
-                  {item.isCorrect ? "Correct Answer" : "Wrong / Unanswered"}
+                  {item.isCorrect
+                    ? "Correct Answer"
+                    : "Wrong / Unanswered"}
                 </p>
 
                 <p>
-                  Explanation: {item.explanation || "Explanation available nahi hai."}
+                  Explanation:{" "}
+                  {item.explanation || "Explanation available nahi hai."}
                 </p>
               </div>
             ))}
@@ -721,6 +850,10 @@ function StudentTests({ onBack }) {
       </div>
     );
   }
+
+  // -----------------------------------------
+  // MAIN TESTS AND RESULTS SCREEN
+  // -----------------------------------------
 
   return (
     <div style={{
@@ -753,10 +886,7 @@ function StudentTests({ onBack }) {
         </button>
 
         <button
-          onClick={() => {
-            setSection("results");
-            loadResults();
-          }}
+          onClick={() => setSection("results")}
           style={{
             ...buttonStyle,
             background: section === "results" ? "#f5c451" : "white",
@@ -767,37 +897,50 @@ function StudentTests({ onBack }) {
         </button>
       </div>
 
+      {/* AVAILABLE TESTS */}
+
       {section === "tests" && (
         <>
           <h2>Available Online Tests</h2>
 
-          {loading && <p>Tests load ho rahe hain...</p>}
+          {loading && (
+            <p>Tests load ho rahe hain...</p>
+          )}
 
           {!loading && tests.length === 0 && (
             <p>Abhi koi published test available nahi hai.</p>
           )}
 
           {tests.map(test => (
-            <div key={test.id} style={{
-              background: "#1c2b4b",
-              padding: "20px",
-              marginTop: "15px",
-              borderRadius: "12px"
-            }}>
+            <div
+              key={test.id}
+              style={{
+                background: "#1c2b4b",
+                padding: "20px",
+                marginTop: "15px",
+                borderRadius: "12px"
+              }}
+            >
               <h3>{test.title}</h3>
               <p>Subject: {test.subject}</p>
-              <p>Total Questions: {test.totalQuestions}</p>
+              <p>
+                Total Questions:{" "}
+                {test.totalQuestions || test.questions?.length || 0}
+              </p>
               <p>Status: Published</p>
 
-              <button onClick={() => startTest(test)} style={{
-                background: "#f5c451",
-                color: "#101b35",
-                padding: "12px 20px",
-                border: "none",
-                borderRadius: "8px",
-                fontWeight: "bold",
-                cursor: "pointer"
-              }}>
+              <button
+                onClick={() => startTest(test)}
+                style={{
+                  background: "#f5c451",
+                  color: "#101b35",
+                  padding: "12px 20px",
+                  border: "none",
+                  borderRadius: "8px",
+                  fontWeight: "bold",
+                  cursor: "pointer"
+                }}
+              >
                 Start Test
               </button>
             </div>
@@ -805,40 +948,43 @@ function StudentTests({ onBack }) {
         </>
       )}
 
+      {/* MY RESULTS */}
+
       {section === "results" && (
         <>
           <h2>My Results</h2>
 
-          <button
-            style={buttonStyle}
-            onClick={loadResults}
-            disabled={resultsLoading}
-          >
-            {resultsLoading ? "Loading..." : "Refresh Results"}
-          </button>
-
-          {resultsLoading && <p>Results load ho rahe hain...</p>}
+          {resultsLoading && (
+            <p>Results load ho rahe hain...</p>
+          )}
 
           {!resultsLoading && results.length === 0 && (
             <p>Aapne abhi koi test submit nahi kiya hai.</p>
           )}
 
           {results.map(result => (
-            <div key={result.id} style={{
-              background: "#1c2b4b",
-              padding: "18px",
-              marginTop: "14px",
-              borderRadius: "10px"
-            }}>
+            <div
+              key={result.id}
+              style={{
+                background: "#1c2b4b",
+                padding: "18px",
+                marginTop: "14px",
+                borderRadius: "10px"
+              }}
+            >
               <h3>{result.testTitle || "Online Test"}</h3>
               <p>Subject: {result.subject}</p>
 
               {result.resultPublished ? (
                 <>
-                  <p style={{ color: "#55df9c" }}>Result Published</p>
+                  <p style={{ color: "#55df9c" }}>
+                    Result Published
+                  </p>
+
                   <h3 style={{ color: "#f5c451" }}>
                     Marks: {result.score}/{result.totalMarks}
                   </h3>
+
                   <p>Percentage: {result.percentage}%</p>
                 </>
               ) : (
@@ -851,7 +997,9 @@ function StudentTests({ onBack }) {
                 style={buttonStyle}
                 onClick={() => setSelectedResult(result)}
               >
-                {result.resultPublished ? "View Full Result & Doubt Chat" : "View Status & Ask Doubt"}
+                {result.resultPublished
+                  ? "View Full Result & Doubt Chat"
+                  : "View Status & Ask Doubt"}
               </button>
             </div>
           ))}

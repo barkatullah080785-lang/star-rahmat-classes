@@ -1,19 +1,17 @@
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import StudentTests from "./StudentTests";
 import StudentMaterials from "./StudentMaterials";
 import StudentLearningReels from "./StudentLearningReels";
 import StudentBookmarks from "../StudentBookmarks";
 import RahmatSirAI from "./RahmatSirAI";
 import { signOut } from "firebase/auth";
-import {
-  auth,
-  db,
-  model
-} from "../firebase";
+import { auth, db, model } from "../firebase";
 import {
   collection,
-  getDocs
+  query,
+  where,
+  onSnapshot
 } from "firebase/firestore";
 
 /* =====================================================
@@ -44,7 +42,10 @@ const formatDate = value => {
 const getPercentage = attempt => {
   const direct = Number(attempt.percentage);
 
-  if (Number.isFinite(direct) && attempt.percentage !== undefined) {
+  if (
+    Number.isFinite(direct) &&
+    attempt.percentage !== undefined
+  ) {
     return Math.max(0, Math.min(100, direct));
   }
 
@@ -77,6 +78,7 @@ const isPublishedResult = item =>
 
 /* =====================================================
    STUDENT ACADEMIC SECTIONS
+   LIVE FIRESTORE VERSION
 ===================================================== */
 
 function StudentAcademicSections({ type, student }) {
@@ -85,7 +87,6 @@ function StudentAcademicSections({ type, student }) {
   const [attendance, setAttendance] = useState([]);
   const [homework, setHomework] = useState([]);
   const [attempts, setAttempts] = useState([]);
-  const [students, setStudents] = useState([]);
   const [lastUpdated, setLastUpdated] = useState("");
 
   const studentUid =
@@ -94,125 +95,164 @@ function StudentAcademicSections({ type, student }) {
     student?.userId ||
     "";
 
-  const studentPhone = String(student?.phone || "").replace(/\D/g, "");
-  const studentClass = student?.className || student?.class || "";
+  const studentClass =
+    student?.className ||
+    student?.class ||
+    "";
 
-  const loadAcademicData = async () => {
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const refreshData = useCallback(() => {
+    setRefreshKey(previous => previous + 1);
+  }, []);
+
+  /* =====================================================
+     REAL-TIME FIRESTORE LISTENERS
+  ===================================================== */
+
+  useEffect(() => {
+    if (!studentUid) {
+      setLoading(false);
+      setError("Student account identify nahi ho paya. Dobara login karein.");
+      return;
+    }
+
     setLoading(true);
     setError("");
 
-    try {
-      const [
-        attendanceSnap,
-        homeworkSnap,
-        attemptsSnap,
-        studentsSnap
-      ] = await Promise.all([
-        getDocs(collection(db, "attendance")),
-        getDocs(collection(db, "homework")),
-        getDocs(collection(db, "testAttempts")),
-        getDocs(collection(db, "students"))
-      ]);
+    let attendanceReady = false;
+    let homeworkReady = false;
+    let attemptsReady = false;
+    let hasError = false;
 
-      const attendanceData = attendanceSnap.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
+    const updateLoading = () => {
+      if (
+        attendanceReady &&
+        homeworkReady &&
+        attemptsReady
+      ) {
+        setLoading(false);
 
-      const homeworkData = homeworkSnap.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
+        if (!hasError) {
+          setLastUpdated(
+            new Date().toLocaleTimeString("en-IN")
+          );
+        }
+      }
+    };
 
-      const attemptsData = attemptsSnap.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
+    const handleError = (err, label) => {
+      console.error(`${label} listener error:`, err);
 
-      const studentsData = studentsSnap.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-
-      setAttendance(attendanceData);
-      setHomework(homeworkData);
-      setAttempts(attemptsData);
-      setStudents(studentsData);
-      setLastUpdated(new Date().toLocaleTimeString("en-IN"));
-    } catch (err) {
-      console.error("Student academic data error:", err);
+      hasError = true;
       setError(
-        "Data load nahi ho paya. Firebase Firestore rules aur internet connection check karein."
+        "Data load nahi ho paya. Firestore Rules aur internet connection check karein."
       );
-    } finally {
+
       setLoading(false);
-    }
-  };
+    };
 
-  useEffect(() => {
-    loadAcademicData();
-  }, [studentUid]);
-
-  const studentDocument = useMemo(() => {
-    return students.find(item =>
-      item.uid === studentUid ||
-      item.userId === studentUid ||
-      item.id === studentUid ||
-      (
-        studentPhone &&
-        String(item.phone || "").replace(/\D/g, "") === studentPhone
-      )
+    // 1. Student's own attendance only
+    const attendanceQuery = query(
+      collection(db, "attendance"),
+      where("studentUid", "==", studentUid)
     );
-  }, [students, studentUid, studentPhone]);
 
-  const studentDocId = studentDocument?.id || student?.id || "";
+    const unsubscribeAttendance = onSnapshot(
+      attendanceQuery,
+      snapshot => {
+        setAttendance(
+          snapshot.docs.map(item => ({
+            id: item.id,
+            ...item.data()
+          }))
+        );
 
-  const belongsToStudent = item => {
-    const ids = [
-      item.studentUid,
-      item.uid,
-      item.userId,
-      item.studentId,
-      item.studentDocId
-    ].filter(Boolean).map(String);
+        attendanceReady = true;
+        updateLoading();
+      },
+      error => handleError(error, "Attendance")
+    );
 
-    if (
-      studentUid &&
-      ids.includes(String(studentUid))
-    ) return true;
+    // 2. Published homework only
+    const homeworkQuery = query(
+      collection(db, "homework"),
+      where("published", "==", true)
+    );
 
-    if (
-      studentDocId &&
-      ids.includes(String(studentDocId))
-    ) return true;
+    const unsubscribeHomework = onSnapshot(
+      homeworkQuery,
+      snapshot => {
+        setHomework(
+          snapshot.docs.map(item => ({
+            id: item.id,
+            ...item.data()
+          }))
+        );
 
-    const recordPhone = String(item.phone || item.studentPhone || "")
-      .replace(/\D/g, "");
+        homeworkReady = true;
+        updateLoading();
+      },
+      error => handleError(error, "Homework")
+    );
 
-    if (studentPhone && recordPhone && studentPhone === recordPhone) {
-      return true;
-    }
+    // 3. Student's own test attempts only
+    const attemptsQuery = query(
+      collection(db, "testAttempts"),
+      where("studentUid", "==", studentUid)
+    );
 
-    return false;
-  };
+    const unsubscribeAttempts = onSnapshot(
+      attemptsQuery,
+      snapshot => {
+        setAttempts(
+          snapshot.docs.map(item => ({
+            id: item.id,
+            ...item.data()
+          }))
+        );
+
+        attemptsReady = true;
+        updateLoading();
+      },
+      error => handleError(error, "Test Results")
+    );
+
+    return () => {
+      unsubscribeAttendance();
+      unsubscribeHomework();
+      unsubscribeAttempts();
+    };
+  }, [studentUid, refreshKey]);
+
+  /* =====================================================
+     STUDENT DATA FILTERING
+  ===================================================== */
 
   const myAttendance = useMemo(() => {
     return attendance
-      .filter(belongsToStudent)
-      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-  }, [attendance, studentUid, studentDocId, studentPhone]);
+      .filter(item =>
+        String(item.studentUid || "") === String(studentUid)
+      )
+      .sort((a, b) =>
+        String(b.date || "").localeCompare(String(a.date || ""))
+      );
+  }, [attendance, studentUid]);
 
   const attendanceCounts = useMemo(() => {
     const present = myAttendance.filter(
-      item => String(item.status || "").toLowerCase() === "present"
+      item =>
+        String(item.status || "").toLowerCase() === "present"
     ).length;
 
     const absent = myAttendance.filter(
-      item => String(item.status || "").toLowerCase() === "absent"
+      item =>
+        String(item.status || "").toLowerCase() === "absent"
     ).length;
 
     const leave = myAttendance.filter(
-      item => String(item.status || "").toLowerCase() === "leave"
+      item =>
+        String(item.status || "").toLowerCase() === "leave"
     ).length;
 
     const total = present + absent + leave;
@@ -222,7 +262,9 @@ function StudentAcademicSections({ type, student }) {
       absent,
       leave,
       total,
-      percentage: total ? Math.round((present / total) * 100) : 0
+      percentage: total
+        ? Math.round((present / total) * 100)
+        : 0
     };
   }, [myAttendance]);
 
@@ -231,11 +273,11 @@ function StudentAcademicSections({ type, student }) {
 
     return homework
       .filter(item => {
-        const status = String(item.status || "").toLowerCase();
+        if (item.published !== true) return false;
 
-        if (status !== "published") return false;
-
-        const assignedClass = normalizeClass(item.className);
+        const assignedClass = normalizeClass(
+          item.className
+        );
 
         return (
           !assignedClass ||
@@ -245,20 +287,32 @@ function StudentAcademicSections({ type, student }) {
         );
       })
       .sort((a, b) =>
-        String(a.dueDate || "").localeCompare(String(b.dueDate || ""))
+        String(a.dueDate || "").localeCompare(
+          String(b.dueDate || "")
+        )
       );
   }, [homework, studentClass]);
 
   const myAttempts = useMemo(() => {
     return attempts
-      .filter(item => belongsToStudent(item))
+      .filter(item =>
+        String(item.studentUid || "") === String(studentUid)
+      )
       .filter(isPublishedResult)
       .sort((a, b) => {
-        const dateA = a.createdAt?.seconds || 0;
-        const dateB = b.createdAt?.seconds || 0;
+        const dateA =
+          a.createdAt?.seconds ||
+          a.submittedAt?.seconds ||
+          0;
+
+        const dateB =
+          b.createdAt?.seconds ||
+          b.submittedAt?.seconds ||
+          0;
+
         return dateB - dateA;
       });
-  }, [attempts, studentUid, studentDocId, studentPhone]);
+  }, [attempts, studentUid]);
 
   const performanceSummary = useMemo(() => {
     if (!myAttempts.length) {
@@ -274,89 +328,24 @@ function StudentAcademicSections({ type, student }) {
     return {
       total: scores.length,
       average: Math.round(
-        scores.reduce((sum, value) => sum + value, 0) / scores.length
+        scores.reduce((sum, value) => sum + value, 0) /
+        scores.length
       ),
       best: Math.round(Math.max(...scores))
     };
   }, [myAttempts]);
 
-  const leaderboard = useMemo(() => {
-    const classValue = normalizeClass(studentClass);
+  /*
+    IMPORTANT:
+    Students are not allowed to read every student's
+    private testAttempts collection.
 
-    const published = attempts.filter(isPublishedResult);
+    A secure leaderboard needs a separate public aggregate
+    collection maintained by the admin. Until that is added,
+    this page does not invent or expose rankings.
+  */
 
-    const classAttempts = published.filter(item => {
-      const attemptClass = normalizeClass(
-        item.className || item.studentClass
-      );
-
-      if (!classValue) return true;
-
-      return !attemptClass || attemptClass === classValue;
-    });
-
-    const grouped = {};
-
-    classAttempts.forEach(item => {
-      const key = String(
-        item.studentUid ||
-        item.uid ||
-        item.userId ||
-        item.studentDocId ||
-        item.studentId ||
-        item.studentName ||
-        item.name ||
-        "unknown"
-      );
-
-      if (key === "unknown") return;
-
-      if (!grouped[key]) {
-        grouped[key] = {
-          key,
-          name:
-            item.studentName ||
-            item.name ||
-            "Student",
-          total: 0,
-          count: 0,
-          best: 0
-        };
-      }
-
-      const score = getPercentage(item);
-
-      grouped[key].total += score;
-      grouped[key].count += 1;
-      grouped[key].best = Math.max(grouped[key].best, score);
-    });
-
-    return Object.values(grouped)
-      .map(item => ({
-        ...item,
-        average: Math.round(item.total / item.count)
-      }))
-      .sort((a, b) => b.average - a.average);
-  }, [attempts, studentClass]);
-
-  const myRank = useMemo(() => {
-    const found = leaderboard.findIndex(item =>
-      (
-        studentUid &&
-        item.key === String(studentUid)
-      ) ||
-      (
-        studentDocId &&
-        item.key === String(studentDocId)
-      ) ||
-      (
-        student?.name &&
-        item.name === student.name
-      )
-    );
-
-    return found >= 0 ? found + 1 : null;
-  }, [leaderboard, studentUid, studentDocId, student?.name]);
+  const leaderboard = [];
 
   const pageInfo = {
     attendance: {
@@ -372,7 +361,7 @@ function StudentAcademicSections({ type, student }) {
     leaderboard: {
       icon: "🏆",
       title: "Live Leaderboard",
-      subtitle: "Apni class ke students ke saath apni ranking dekhiye."
+      subtitle: "Apni class ki published ranking dekhiye."
     },
     homework: {
       icon: "📚",
@@ -383,20 +372,16 @@ function StudentAcademicSections({ type, student }) {
 
   const info = pageInfo[type];
 
-  const cardStyle = {
-    background: "white",
-    border: "1px solid #e3d6ad",
-    borderRadius: 14,
-    padding: 18,
-    boxShadow: "0 5px 18px #071b3a0c"
-  };
-
   if (!info) return null;
 
   return (
     <div className="student-feature-page">
+
       <div className="student-feature-heading">
-        <div className="student-feature-icon">{info.icon}</div>
+        <div className="student-feature-icon">
+          {info.icon}
+        </div>
+
         <div>
           <span>STAR RAHMAT CLASSES</span>
           <h2>{info.title}</h2>
@@ -411,7 +396,7 @@ function StudentAcademicSections({ type, student }) {
 
         <button
           type="button"
-          onClick={loadAcademicData}
+          onClick={refreshData}
           disabled={loading}
         >
           {loading ? "Loading..." : "↻ Refresh Data"}
@@ -420,7 +405,7 @@ function StudentAcademicSections({ type, student }) {
 
       {lastUpdated && (
         <p className="academic-updated">
-          Last updated: {lastUpdated}
+          Live connection • Last update: {lastUpdated}
         </p>
       )}
 
@@ -437,7 +422,11 @@ function StudentAcademicSections({ type, student }) {
           <div style={{ fontSize: 35 }}>⚠️</div>
           <h3>Data load nahi hua</h3>
           <p>{error}</p>
-          <button onClick={loadAcademicData} type="button">
+
+          <button
+            onClick={refreshData}
+            type="button"
+          >
             Try Again
           </button>
         </div>
@@ -451,16 +440,19 @@ function StudentAcademicSections({ type, student }) {
               <strong>{attendanceCounts.present}</strong>
               <small>✅ Days</small>
             </div>
+
             <div className="academic-stat">
               <span>Absent</span>
               <strong>{attendanceCounts.absent}</strong>
               <small>❌ Days</small>
             </div>
+
             <div className="academic-stat">
               <span>Leave</span>
               <strong>{attendanceCounts.leave}</strong>
               <small>🟡 Days</small>
             </div>
+
             <div className="academic-stat">
               <span>Attendance</span>
               <strong>{attendanceCounts.percentage}%</strong>
@@ -475,7 +467,10 @@ function StudentAcademicSections({ type, student }) {
               <div className="academic-empty">
                 <div>📭</div>
                 <h3>Abhi attendance record nahi mila</h3>
-                <p>Teacher ke attendance mark karne ke baad yahan record dikhega.</p>
+                <p>
+                  Teacher ke attendance mark karne ke baad
+                  yahan record dikhega.
+                </p>
               </div>
             ) : (
               <div className="academic-table-wrap">
@@ -487,13 +482,22 @@ function StudentAcademicSections({ type, student }) {
                       <th>Status</th>
                     </tr>
                   </thead>
+
                   <tbody>
                     {myAttendance.map(item => (
                       <tr key={item.id}>
                         <td>{formatDate(item.date)}</td>
-                        <td>{item.className || studentClass || "—"}</td>
+
                         <td>
-                          <span className={`academic-status ${String(item.status || "").toLowerCase()}`}>
+                          {item.className || studentClass || "—"}
+                        </td>
+
+                        <td>
+                          <span
+                            className={`academic-status ${String(
+                              item.status || ""
+                            ).toLowerCase()}`}
+                          >
                             {item.status || "Not marked"}
                           </span>
                         </td>
@@ -515,11 +519,13 @@ function StudentAcademicSections({ type, student }) {
               <strong>{performanceSummary.total}</strong>
               <small>📝 Tests</small>
             </div>
+
             <div className="academic-stat">
               <span>Average Score</span>
               <strong>{performanceSummary.average}%</strong>
               <small>📊 Average</small>
             </div>
+
             <div className="academic-stat">
               <span>Best Score</span>
               <strong>{performanceSummary.best}%</strong>
@@ -534,7 +540,10 @@ function StudentAcademicSections({ type, student }) {
               <div className="academic-empty">
                 <div>📘</div>
                 <h3>Abhi published result nahi mila</h3>
-                <p>Test ka result Admin/Teacher publish karenge, tab yahan dikhega.</p>
+                <p>
+                  Test ka result Admin/Teacher publish karenge,
+                  tab yahan dikhega.
+                </p>
               </div>
             ) : (
               <div className="academic-table-wrap">
@@ -547,26 +556,45 @@ function StudentAcademicSections({ type, student }) {
                       <th>Percentage</th>
                     </tr>
                   </thead>
+
                   <tbody>
                     {myAttempts.map(item => {
-                      const obtained = item.obtainedMarks ??
+                      const obtained =
+                        item.obtainedMarks ??
                         item.marksObtained ??
                         item.score ??
                         item.totalScore ??
                         "—";
 
-                      const total = item.totalMarks ??
+                      const total =
+                        item.totalMarks ??
                         item.maxMarks ??
                         item.marks ??
                         "—";
 
                       return (
                         <tr key={item.id}>
-                          <td>{item.testTitle || item.testName || item.title || "Online Test"}</td>
-                          <td>{item.subjectName || item.subject || "—"}</td>
-                          <td>{obtained} / {total}</td>
                           <td>
-                            <strong>{Math.round(getPercentage(item))}%</strong>
+                            {item.testTitle ||
+                              item.testName ||
+                              item.title ||
+                              "Online Test"}
+                          </td>
+
+                          <td>
+                            {item.subjectName ||
+                              item.subject ||
+                              "—"}
+                          </td>
+
+                          <td>
+                            {obtained} / {total}
+                          </td>
+
+                          <td>
+                            <strong>
+                              {Math.round(getPercentage(item))}%
+                            </strong>
                           </td>
                         </tr>
                       );
@@ -583,13 +611,13 @@ function StudentAcademicSections({ type, student }) {
         <>
           <div className="academic-rank-banner">
             <div style={{ fontSize: 42 }}>🏆</div>
+
             <div>
               <span>YOUR CLASS RANK</span>
-              <h2>{myRank ? `#${myRank}` : "Not Ranked Yet"}</h2>
+              <h2>Ranking Coming Soon</h2>
               <p>
-                {myRank
-                  ? "Bahut achha! Apni mehnat jaari rakhein."
-                  : "Aapka published test result aane par rank dikhegi."}
+                Admin ke secure leaderboard publish karne ke
+                baad aapki ranking yahan dikhegi.
               </p>
             </div>
           </div>
@@ -597,55 +625,15 @@ function StudentAcademicSections({ type, student }) {
           <div className="academic-white-box">
             <h3>🏅 Class Leaderboard</h3>
 
-            {leaderboard.length === 0 ? (
-              <div className="academic-empty">
-                <div>🏆</div>
-                <h3>Leaderboard abhi available nahi hai</h3>
-                <p>Students ke test results publish hone ke baad ranking banegi.</p>
-              </div>
-            ) : (
-              <div className="academic-table-wrap">
-                <table className="academic-table">
-                  <thead>
-                    <tr>
-                      <th>Rank</th>
-                      <th>Student</th>
-                      <th>Tests</th>
-                      <th>Average</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaderboard.map((item, index) => (
-                      <tr
-                        key={item.key}
-                        className={
-                          (
-                            studentUid && item.key === String(studentUid)
-                          ) ||
-                          (
-                            studentDocId && item.key === String(studentDocId)
-                          ) ||
-                          (
-                            student?.name && item.name === student.name
-                          )
-                            ? "academic-my-rank"
-                            : ""
-                        }
-                      >
-                        <td>
-                          {index === 0 ? "🥇" :
-                            index === 1 ? "🥈" :
-                              index === 2 ? "🥉" : `#${index + 1}`}
-                        </td>
-                        <td>{item.name}</td>
-                        <td>{item.count}</td>
-                        <td><strong>{item.average}%</strong></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <div className="academic-empty">
+              <div>🏆</div>
+              <h3>Leaderboard abhi available nahi hai</h3>
+              <p>
+                Students ki privacy ko safe rakhne ke liye
+                leaderboard ke liye alag published ranking
+                data zaroori hai.
+              </p>
+            </div>
           </div>
         </>
       )}
@@ -658,29 +646,48 @@ function StudentAcademicSections({ type, student }) {
             <div className="academic-empty">
               <div>📭</div>
               <h3>Abhi koi homework publish nahi hua</h3>
-              <p>Teacher homework publish karenge to yahan dikhai dega.</p>
+              <p>
+                Teacher homework publish karenge to yahan
+                dikhai dega.
+              </p>
             </div>
           ) : (
             <div className="homework-list">
               {myHomework.map(item => (
                 <div className="homework-card" key={item.id}>
                   <div className="homework-card-top">
-                    <span>📘 {item.subjectName || "General"}</span>
-                    <span className="homework-published">Published</span>
+                    <span>
+                      📘 {item.subject || "General"}
+                    </span>
+
+                    <span className="homework-published">
+                      Published
+                    </span>
                   </div>
 
-                  <h3>{item.title || "Homework Assignment"}</h3>
+                  <h3>
+                    {item.title || "Homework Assignment"}
+                  </h3>
 
-                  <p>{item.instructions || "Teacher ne homework diya hai."}</p>
+                  <p>
+                    {item.description ||
+                      item.instructions ||
+                      "Teacher ne homework diya hai."}
+                  </p>
 
                   <div className="homework-meta">
-                    <span>📅 Due: {formatDate(item.dueDate)}</span>
-                    <span>🏫 Class: {item.className || studentClass || "All Classes"}</span>
+                    <span>
+                      📅 Due: {formatDate(item.dueDate)}
+                    </span>
+
+                    <span>
+                      🏫 Class: {item.className || studentClass || "All Classes"}
+                    </span>
                   </div>
 
-                  {item.link && (
+                  {(item.attachmentUrl || item.link) && (
                     <a
-                      href={item.link}
+                      href={item.attachmentUrl || item.link}
                       target="_blank"
                       rel="noreferrer"
                       className="homework-open-link"
@@ -696,7 +703,8 @@ function StudentAcademicSections({ type, student }) {
       )}
 
       <div className="academic-bottom-note">
-        ✨ STAR RAHMAT CLASSES — Learn with dedication, achieve with confidence.
+        ✨ STAR RAHMAT CLASSES — Learn with dedication,
+        achieve with confidence.
       </div>
 
       <style>{`
@@ -857,16 +865,13 @@ function StudentAcademicSections({ type, student }) {
           font-weight:bold;
         }
         .academic-rank-banner h2 {
-          font-size:30px;
+          font-size:25px;
           margin:6px 0;
         }
         .academic-rank-banner p {
           margin:0;
           color:#d5dfef;
           font-size:13px;
-        }
-        .academic-my-rank {
-          background:#fff8e7;
         }
         .homework-list {
           display:grid;
@@ -1004,7 +1009,9 @@ function StudentDashboard({
 
         const newShayaris = generatedText
           .split("|||")
-          .map(item => item.trim().replace(/^[-\d.)\s]+/, ""))
+          .map(item =>
+            item.trim().replace(/^[-\d.)\s]+/, "")
+          )
           .filter(item => item.length > 10);
 
         if (active && newShayaris.length > 0) {
@@ -1055,7 +1062,9 @@ function StudentDashboard({
     const hours = Number(plannerHours);
 
     if (!hours || hours < 1 || hours > 15) {
-      setPlannerMessage("Kripya 1 se 15 ghante ke beech sahi time chunein.");
+      setPlannerMessage(
+        "Kripya 1 se 15 ghante ke beech sahi time chunein."
+      );
       return;
     }
 
@@ -1065,14 +1074,22 @@ function StudentDashboard({
       .filter(Boolean);
 
     if (subjects.length === 0) {
-      setPlannerMessage("Kam se kam ek subject ka naam likhiye.");
+      setPlannerMessage(
+        "Kam se kam ek subject ka naam likhiye."
+      );
       return;
     }
 
     const totalMinutes = hours * 60;
-    const breakMinutes = Math.max(10, Math.round(totalMinutes * 0.1));
+    const breakMinutes = Math.max(
+      10,
+      Math.round(totalMinutes * 0.1)
+    );
+
     const studyMinutes = totalMinutes - breakMinutes;
-    const eachSubject = Math.floor(studyMinutes / subjects.length);
+    const eachSubject = Math.floor(
+      studyMinutes / subjects.length
+    );
 
     const plan = subjects.map((subject, index) => ({
       subject,
@@ -1084,7 +1101,9 @@ function StudentDashboard({
     }));
 
     setStudyPlan(plan);
-    setPlannerMessage("Aapka study plan taiyar hai. Roz ise follow karein!");
+    setPlannerMessage(
+      "Aapka study plan taiyar hai. Roz ise follow karein!"
+    );
   };
 
   const featureInfo = {
@@ -1124,9 +1143,13 @@ function StudentDashboard({
       >
         {icon}
       </div>
+
       <h3>{title}</h3>
       <p>{description}</p>
-      <span className="student-card-link">Open Section →</span>
+
+      <span className="student-card-link">
+        Open Section →
+      </span>
     </button>
   );
 
@@ -1137,6 +1160,7 @@ function StudentDashboard({
           <button onClick={goHome}>← Dashboard</button>
           <button onClick={onHome}>🏠 Website Home</button>
         </div>
+
         <StudentTests onBack={goHome} />
       </div>
     );
@@ -1149,6 +1173,7 @@ function StudentDashboard({
           <button onClick={goHome}>← Dashboard</button>
           <button onClick={onHome}>🏠 Website Home</button>
         </div>
+
         <StudentMaterials onBack={goHome} />
       </div>
     );
@@ -1171,6 +1196,7 @@ function StudentDashboard({
           <button onClick={goHome}>← Dashboard</button>
           <button onClick={onHome}>🏠 Website Home</button>
         </div>
+
         <StudentBookmarks onBack={goHome} />
       </div>
     );
@@ -1180,10 +1206,19 @@ function StudentDashboard({
     return (
       <div className="student-ai-page">
         <div className="student-ai-topbar">
-          <button onClick={goHome}>← Student Dashboard</button>
-          <button onClick={onHome}>🏠 Website Home</button>
+          <button onClick={goHome}>
+            ← Student Dashboard
+          </button>
+
+          <button onClick={onHome}>
+            🏠 Website Home
+          </button>
         </div>
-        <RahmatSirAI student={student} onBack={goHome} />
+
+        <RahmatSirAI
+          student={student}
+          onBack={goHome}
+        />
       </div>
     );
   }
@@ -1205,16 +1240,32 @@ function StudentDashboard({
           <button onClick={goHome} type="button">
             <span>📊</span>Dashboard
           </button>
-          <button onClick={() => setSection("materials")} type="button">
+
+          <button
+            onClick={() => setSection("materials")}
+            type="button"
+          >
             <span>📚</span>Materials
           </button>
-          <button onClick={() => setSection("tests")} type="button">
+
+          <button
+            onClick={() => setSection("tests")}
+            type="button"
+          >
             <span>📝</span>Tests
           </button>
-          <button onClick={() => setSection("reels")} type="button">
+
+          <button
+            onClick={() => setSection("reels")}
+            type="button"
+          >
             <span>⭐</span>Reels
           </button>
-          <button onClick={() => setSection("bookmarks")} type="button">
+
+          <button
+            onClick={() => setSection("bookmarks")}
+            type="button"
+          >
             <span>🔖</span>Saved
           </button>
         </nav>
@@ -1270,17 +1321,23 @@ function StudentDashboard({
         <main className="student-main">
           <div className="student-feature-heading">
             <div className="student-feature-icon">🧠</div>
+
             <div>
               <span>SMART LEARNING TOOL</span>
               <h2>AI Study Planner</h2>
-              <p>Apni daily padhai ka timetable khud banaiye.</p>
+              <p>
+                Apni daily padhai ka timetable khud banaiye.
+              </p>
             </div>
           </div>
 
           <div className="student-planner-box">
             <h3>📖 Apna Study Plan Banayein</h3>
 
-            <label>Roz kitne ghante padhna chahte hain?</label>
+            <label>
+              Roz kitne ghante padhna chahte hain?
+            </label>
+
             <select
               value={plannerHours}
               onChange={e => setPlannerHours(e.target.value)}
@@ -1292,7 +1349,10 @@ function StudentDashboard({
               ))}
             </select>
 
-            <label>Subjects likhiye (comma se alag karein)</label>
+            <label>
+              Subjects likhiye (comma se alag karein)
+            </label>
+
             <input
               type="text"
               value={plannerSubjects}
@@ -1300,7 +1360,10 @@ function StudentDashboard({
               placeholder="Example: Maths, Science, English, Hindi"
             />
 
-            <label>Aapka study goal (optional)</label>
+            <label>
+              Aapka study goal (optional)
+            </label>
+
             <input
               type="text"
               value={plannerGoal}
@@ -1328,25 +1391,36 @@ function StudentDashboard({
               <h3>🎯 Your Daily Study Timetable</h3>
 
               {plannerGoal && (
-                <p><b>Your Goal:</b> {plannerGoal}</p>
+                <p>
+                  <b>Your Goal:</b> {plannerGoal}
+                </p>
               )}
 
               {studyPlan.map((item, index) => (
-                <div className="student-plan-row" key={index}>
-                  <span className="student-plan-number">{index + 1}</span>
+                <div
+                  className="student-plan-row"
+                  key={index}
+                >
+                  <span className="student-plan-number">
+                    {index + 1}
+                  </span>
+
                   <div>
                     <strong>{item.subject}</strong>
+
                     <p>
-                      {Math.floor(item.minutes / 60)} hr {item.minutes % 60} min
+                      {Math.floor(item.minutes / 60)} hr{" "}
+                      {item.minutes % 60} min
                     </p>
                   </div>
+
                   <span>📘</span>
                 </div>
               ))}
 
               <div className="student-plan-tip">
-                💡 Har study session ke baad 5–10 minute ka break lein.
-                Roz revision aur practice zaroor karein.
+                💡 Har study session ke baad 5–10 minute ka
+                break lein. Roz revision aur practice zaroor karein.
               </div>
             </div>
           )}
@@ -1927,8 +2001,13 @@ function StudentDashboard({
 
       <header className="student-header">
         <div>
-          <h2 className="student-brand">STAR RAHMAT CLASSES</h2>
-          <p className="student-subtitle">STUDENT LEARNING PORTAL</p>
+          <h2 className="student-brand">
+            STAR RAHMAT CLASSES
+          </h2>
+
+          <p className="student-subtitle">
+            STUDENT LEARNING PORTAL
+          </p>
         </div>
 
         <div className="student-header-actions">
@@ -1967,16 +2046,18 @@ function StudentDashboard({
                 ✦ WELCOME TO YOUR LEARNING ZONE ✦
               </span>
 
-              <h1>Welcome, {student?.name || "Student"}! 🌟</h1>
+              <h1>
+                Welcome, {student?.name || "Student"}! 🌟
+              </h1>
 
               <p>
                 Aaj seekhiye, kal apni pehchaan banaiye.
                 Your success journey starts here.
               </p>
 
-              {student?.className && (
+              {(student?.className || student?.class) && (
                 <span className="student-class-badge">
-                  📚 Class {student.className}
+                  📚 Class {student.className || student.class}
                 </span>
               )}
             </div>
@@ -1987,6 +2068,7 @@ function StudentDashboard({
           <div className="student-board">
             <div className="student-board-head">
               <span>✦ AAJ KA PRERNA SANDESH ✦</span>
+
               <span className="student-ai-tag">
                 ✨ {aiLoading
                   ? "PREPARING..."
@@ -2017,9 +2099,10 @@ function StudentDashboard({
                   aria-label={`Shayari ${index + 1}`}
                   onClick={() => setCurrentShayari(index)}
                   style={{
-                    background: currentShayari === index
-                      ? "#f5d77a"
-                      : "#71839c"
+                    background:
+                      currentShayari === index
+                        ? "#f5d77a"
+                        : "#71839c"
                   }}
                 />
               ))}
@@ -2037,6 +2120,7 @@ function StudentDashboard({
           <section className="student-profile-panel">
             <div className="student-profile-heading">
               <h3>👤 Student Information</h3>
+
               <button
                 className="student-close"
                 onClick={() => setShowProfile(false)}
@@ -2047,20 +2131,42 @@ function StudentDashboard({
             </div>
 
             <div className="student-profile-details">
-              <p><b>Name:</b> {student?.name || "Not available"}</p>
-              <p><b>Class:</b> {student?.className || "Not selected"}</p>
-              <p><b>Mobile:</b> {student?.phone || "Not available"}</p>
-              {student?.email && <p><b>Email:</b> {student.email}</p>}
-              {student?.address && <p><b>Address:</b> {student.address}</p>}
+              <p>
+                <b>Name:</b> {student?.name || "Not available"}
+              </p>
+
+              <p>
+                <b>Class:</b>{" "}
+                {student?.className || student?.class || "Not selected"}
+              </p>
+
+              <p>
+                <b>Mobile:</b> {student?.phone || "Not available"}
+              </p>
+
+              {student?.email && (
+                <p>
+                  <b>Email:</b> {student.email}
+                </p>
+              )}
+
+              {student?.address && (
+                <p>
+                  <b>Address:</b> {student.address}
+                </p>
+              )}
             </div>
           </section>
         )}
 
         <section className="student-section-title">
           <span>YOUR EDUCATION • YOUR FUTURE</span>
+
           <h2>My Learning Dashboard</h2>
+
           <p>
-            Apni padhai, practice aur learning resources ek hi jagah par.
+            Apni padhai, practice aur learning resources
+            ek hi jagah par.
           </p>
         </section>
 

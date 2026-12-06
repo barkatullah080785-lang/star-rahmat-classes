@@ -1,6 +1,11 @@
 
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs } from "firebase/firestore";
+import {
+  collection,
+  onSnapshot,
+  query,
+  where
+} from "firebase/firestore";
 import { db } from "../firebase";
 
 function normalizeClass(value) {
@@ -10,7 +15,7 @@ function normalizeClass(value) {
 }
 
 function StudentMaterials({ onBack }) {
-  const [classes, setClasses] = useState([]);
+  const [classesData, setClassesData] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [chapters, setChapters] = useState([]);
   const [resources, setResources] = useState([]);
@@ -26,101 +31,211 @@ function StudentMaterials({ onBack }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // --------------------------------
+  // REAL-TIME FIRESTORE LISTENERS
+  // --------------------------------
+
   useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [
-          classSnap,
-          subjectSnap,
-          chapterSnap,
-          resourceSnap,
-          materialSnap,
-          practiceSnap,
-          testSnap
-        ] = await Promise.all([
-          getDocs(collection(db, "academicClasses")),
-          getDocs(collection(db, "academicSubjects")),
-          getDocs(collection(db, "academicChapters")),
-          getDocs(collection(db, "learningResources")),
-          getDocs(collection(db, "materials")),
-          getDocs(collection(db, "practiceQuestions")),
-          getDocs(collection(db, "tests"))
-        ]);
+    let active = true;
+    const received = new Set();
 
-        const toData = snap =>
-          snap.docs.map(item => ({
-            id: item.id,
-            ...item.data()
-          }));
+    const markReady = name => {
+      if (!active || received.has(name)) return;
 
-        const classData = toData(classSnap);
-        const subjectData = toData(subjectSnap);
-        const chapterData = toData(chapterSnap);
-        const resourceData = toData(resourceSnap);
-        const materialData = toData(materialSnap);
-        const practiceData = toData(practiceSnap);
-        const testData = toData(testSnap);
+      received.add(name);
 
-        setSubjects(subjectData);
-        setChapters(chapterData);
-        setResources(resourceData);
-        setOldMaterials(materialData);
-        setPracticeQuestions(practiceData);
-        setTests(testData);
-
-        const allClasses = new Set(
-          ["6", "7", "8", "9", "10", "11", "12"]
-        );
-
-        [
-          ...classData,
-          ...subjectData,
-          ...chapterData,
-          ...resourceData,
-          ...practiceData,
-          ...testData
-        ].forEach(item => {
-          const value = normalizeClass(item.className || item.name);
-          if (value) allClasses.add(value);
-        });
-
-        materialData.forEach(item => {
-          const value = normalizeClass(item.className);
-          if (value && value.toLowerCase() !== "all classes") {
-            allClasses.add(value);
-          }
-        });
-
-        setClasses(
-          Array.from(allClasses).sort((a, b) => {
-            const numA = Number(a);
-            const numB = Number(b);
-
-            if (!Number.isNaN(numA) && !Number.isNaN(numB)) {
-              return numA - numB;
-            }
-
-            return a.localeCompare(b);
-          })
-        );
-      } catch (err) {
-        console.error("Study Materials Error:", err);
-        setError(
-          "Study materials load nahi ho paaye. Please dobara try karein."
-        );
-      } finally {
+      if (received.size === 7) {
         setLoading(false);
       }
     };
 
-    loadData();
+    const handleError = (name, err) => {
+      console.error(`${name} listener error:`, err);
+
+      if (!active) return;
+
+      setError(
+        "Study materials load nahi ho paaye. Please internet aur Firebase permissions check karein."
+      );
+
+      markReady(name);
+    };
+
+    const toData = snapshot =>
+      snapshot.docs.map(item => ({
+        id: item.id,
+        ...item.data()
+      }));
+
+    const unsubscribers = [];
+
+    // 1. Academic Classes
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, "academicClasses"),
+        snapshot => {
+          if (!active) return;
+          setClassesData(toData(snapshot));
+          markReady("classes");
+        },
+        error => handleError("academicClasses", error)
+      )
+    );
+
+    // 2. Academic Subjects
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, "academicSubjects"),
+        snapshot => {
+          if (!active) return;
+          setSubjects(toData(snapshot));
+          markReady("subjects");
+        },
+        error => handleError("academicSubjects", error)
+      )
+    );
+
+    // 3. Academic Chapters
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, "academicChapters"),
+        snapshot => {
+          if (!active) return;
+          setChapters(toData(snapshot));
+          markReady("chapters");
+        },
+        error => handleError("academicChapters", error)
+      )
+    );
+
+    // 4. Learning Resources
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, "learningResources"),
+        snapshot => {
+          if (!active) return;
+          setResources(toData(snapshot));
+          markReady("resources");
+        },
+        error => handleError("learningResources", error)
+      )
+    );
+
+    // 5. General Materials
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, "materials"),
+        snapshot => {
+          if (!active) return;
+          setOldMaterials(toData(snapshot));
+          markReady("materials");
+        },
+        error => handleError("materials", error)
+      )
+    );
+
+    // 6. Practice Questions
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, "practiceQuestions"),
+        snapshot => {
+          if (!active) return;
+          setPracticeQuestions(toData(snapshot));
+          markReady("practiceQuestions");
+        },
+        error => handleError("practiceQuestions", error)
+      )
+    );
+
+    // 7. Published CBT Tests
+    // Query filters match the student read permissions in Firestore Rules.
+    const publishedTestsQuery = query(
+      collection(db, "tests"),
+      where("type", "==", "cbt"),
+      where("status", "==", "published"),
+      where("answerKeySeparated", "==", true)
+    );
+
+    unsubscribers.push(
+      onSnapshot(
+        publishedTestsQuery,
+        snapshot => {
+          if (!active) return;
+          setTests(toData(snapshot));
+          markReady("tests");
+        },
+        error => handleError("tests", error)
+      )
+    );
+
+    return () => {
+      active = false;
+      unsubscribers.forEach(unsubscribe => unsubscribe());
+    };
   }, []);
+
+  // --------------------------------
+  // AUTOMATIC CLASS LIST
+  // --------------------------------
+
+  const classes = useMemo(() => {
+    const allClasses = new Set([
+      "6", "7", "8", "9", "10", "11", "12"
+    ]);
+
+    [
+      ...classesData,
+      ...subjects,
+      ...chapters,
+      ...resources,
+      ...practiceQuestions,
+      ...tests
+    ].forEach(item => {
+      const value = normalizeClass(item.className || item.name);
+      if (value) allClasses.add(value);
+    });
+
+    oldMaterials.forEach(item => {
+      const value = normalizeClass(item.className);
+
+      if (value && value.toLowerCase() !== "all classes") {
+        allClasses.add(value);
+      }
+    });
+
+    return Array.from(allClasses).sort((a, b) => {
+      const numA = Number(a);
+      const numB = Number(b);
+
+      if (!Number.isNaN(numA) && !Number.isNaN(numB)) {
+        return numA - numB;
+      }
+
+      return a.localeCompare(b);
+    });
+  }, [
+    classesData,
+    subjects,
+    chapters,
+    resources,
+    practiceQuestions,
+    tests,
+    oldMaterials
+  ]);
+
+  // --------------------------------
+  // FILTER SUBJECTS
+  // --------------------------------
 
   const classSubjects = useMemo(() => {
     return subjects.filter(
       item => normalizeClass(item.className) === selectedClass
     );
   }, [subjects, selectedClass]);
+
+  // --------------------------------
+  // FILTER CHAPTERS
+  // --------------------------------
 
   const classChapters = useMemo(() => {
     return chapters.filter(
@@ -130,7 +245,10 @@ function StudentMaterials({ onBack }) {
     );
   }, [chapters, selectedClass, selectedSubject]);
 
-  // Students ko sirf published resources dikhaye jayenge.
+  // --------------------------------
+  // FILTER PUBLISHED RESOURCES
+  // --------------------------------
+
   const chapterResources = useMemo(() => {
     return resources.filter(
       item =>
@@ -140,6 +258,10 @@ function StudentMaterials({ onBack }) {
         item.status === "published"
     );
   }, [resources, selectedClass, selectedSubject, selectedChapter]);
+
+  // --------------------------------
+  // FILTER PRACTICE QUESTIONS
+  // --------------------------------
 
   const chapterPractice = useMemo(() => {
     return practiceQuestions.filter(
@@ -156,6 +278,10 @@ function StudentMaterials({ onBack }) {
     selectedChapter
   ]);
 
+  // --------------------------------
+  // FILTER PUBLISHED TESTS
+  // --------------------------------
+
   const chapterTests = useMemo(() => {
     return tests.filter(
       item =>
@@ -165,6 +291,10 @@ function StudentMaterials({ onBack }) {
         item.status === "published"
     );
   }, [tests, selectedClass, selectedSubject, selectedChapter]);
+
+  // --------------------------------
+  // FILTER GENERAL MATERIALS
+  // --------------------------------
 
   const generalMaterials = useMemo(() => {
     return oldMaterials.filter(item => {
@@ -180,10 +310,18 @@ function StudentMaterials({ onBack }) {
     });
   }, [oldMaterials, selectedClass]);
 
+  // --------------------------------
+  // OPEN RESOURCE
+  // --------------------------------
+
   const openLink = link => {
     if (!link) return;
     window.open(link, "_blank", "noopener,noreferrer");
   };
+
+  // --------------------------------
+  // PRACTICE QUESTION ANSWERS
+  // --------------------------------
 
   const selectAnswer = (questionId, option) => {
     if (selectedAnswers[questionId]) return;
@@ -228,6 +366,10 @@ function StudentMaterials({ onBack }) {
       opacity: 0.7
     };
   };
+
+  // --------------------------------
+  // PAGE UI
+  // --------------------------------
 
   return (
     <div style={pageStyle}>
@@ -446,8 +588,10 @@ function StudentMaterials({ onBack }) {
                         <strong style={{ color: "#f3d47a" }}>
                           Total Questions: {chapterPractice.length}
                         </strong>
-                        <button style={secondaryButton}
-                          onClick={resetAnswers}>
+                        <button
+                          style={secondaryButton}
+                          onClick={resetAnswers}
+                        >
                           ↻ Try Again
                         </button>
                       </div>

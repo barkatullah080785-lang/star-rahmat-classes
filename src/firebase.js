@@ -2,6 +2,11 @@
 import { initializeApp } from "firebase/app";
 
 import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider
+} from "firebase/app-check";
+
+import {
   initializeAuth,
   browserLocalPersistence
 } from "firebase/auth";
@@ -10,16 +15,12 @@ import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
 import {
-  initializeAppCheck,
-  ReCaptchaEnterpriseProvider
-} from "firebase/app-check";
-
-import {
   getAI,
   getGenerativeModel,
   GoogleAIBackend
 } from "firebase/ai";
 
+// FIREBASE CONFIG
 const firebaseConfig = {
   apiKey: "AIzaSyBfmvWvh_mfgrHwL-u-L6syJVoyANYVL9M",
   authDomain: "star-rahmat-classes.firebaseapp.com",
@@ -30,20 +31,15 @@ const firebaseConfig = {
   measurementId: "G-RQEF5GS908"
 };
 
+// INITIALIZE FIREBASE
 const app = initializeApp(firebaseConfig);
 
-// Local development ke liye App Check Debug Mode
+// APP CHECK DEBUG MODE - ONLY LOCAL DEVELOPMENT
 if (import.meta.env.DEV) {
   self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
 }
 
-export const auth = initializeAuth(app, {
-  persistence: browserLocalPersistence
-});
-
-export const db = getFirestore(app);
-export const storage = getStorage(app);
-
+// INITIALIZE APP CHECK FIRST
 export const appCheck = initializeAppCheck(app, {
   provider: new ReCaptchaEnterpriseProvider(
     "6Leefz0uAAAAAN_0vaol2wLS2peaGWsfBl8T0W8i"
@@ -51,6 +47,18 @@ export const appCheck = initializeAppCheck(app, {
   isTokenAutoRefreshEnabled: true
 });
 
+// FIREBASE AUTHENTICATION
+export const auth = initializeAuth(app, {
+  persistence: browserLocalPersistence
+});
+
+// FIRESTORE DATABASE
+export const db = getFirestore(app);
+
+// FIREBASE STORAGE
+export const storage = getStorage(app);
+
+// FIREBASE AI
 const ai = getAI(app, {
   backend: new GoogleAIBackend()
 });

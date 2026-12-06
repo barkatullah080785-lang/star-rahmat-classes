@@ -1,5 +1,14 @@
+
 {
   "appId": "com.starrahmat.classes",
   "appName": "STAR RAHMAT CLASSES",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": "atBackground",
+      "appReadyTimeout": 10000,
+      "autoDeleteFailed": true,
+      "autoDeletePrevious": true
+    }
+  }
 }

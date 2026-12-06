@@ -1,7 +1,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
-import { db, model } from "../firebase";
+import { db, model, lessonModel } from "../firebase";
 
 /* =========================
    HELPER FUNCTIONS
@@ -15,21 +15,44 @@ function cleanText(value = "") {
 }
 
 function extractJSON(text) {
-  if (!text) throw new Error("AI se khaali response mila.");
+  if (!text) {
+    throw new Error("AI se khaali response mila.");
+  }
 
   let cleaned = String(text)
     .replace(/```json/gi, "")
     .replace(/```/g, "")
+    .replace(/^\uFEFF/, "")
     .trim();
 
   const first = cleaned.indexOf("{");
   const last = cleaned.lastIndexOf("}");
 
-  if (first !== -1 && last > first) {
-    cleaned = cleaned.slice(first, last + 1);
+  if (first === -1 || last <= first) {
+    throw new Error("AI ne valid JSON format mein lesson nahi diya.");
   }
 
-  return JSON.parse(cleaned);
+  cleaned = cleaned.slice(first, last + 1);
+
+  // Trailing commas remove karein
+  cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
+
+  try {
+    const data = JSON.parse(cleaned);
+
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("Lesson ka JSON structure sahi nahi hai.");
+    }
+
+    return data;
+  } catch (error) {
+    console.error("AI Raw JSON:", cleaned);
+    console.error("JSON Parse Error:", error);
+
+    throw new Error(
+      "AI ka lesson format sahi nahi mila. Dobara Generate karein."
+    );
+  }
 }
 
 function safeArray(value) {
@@ -38,6 +61,7 @@ function safeArray(value) {
 
 function validImageUrl(value) {
   if (!value || typeof value !== "string") return "";
+
   try {
     const url = new URL(value);
     return ["https:", "http:"].includes(url.protocol) ? value : "";
@@ -394,7 +418,6 @@ export default function RahmatSirAI({ student, onBack }) {
 
       if (available.length && !selectedVoice) {
         const hindi = available.filter((voice) => /^hi/i.test(voice.lang));
-
         const maleHint = /(male|rahul|hemant|madhur)/i;
 
         const preferred =
@@ -434,9 +457,7 @@ export default function RahmatSirAI({ student, onBack }) {
 
   const stopSpeech = useCallback(() => {
     speechRunRef.current += 1;
-
     window.speechSynthesis?.cancel?.();
-
     setSpeaking(false);
     setPaused(false);
     setLiveCaption("");
@@ -453,7 +474,6 @@ export default function RahmatSirAI({ student, onBack }) {
       window.speechSynthesis.cancel();
 
       const runId = ++speechRunRef.current;
-
       const normalized = cleanText(text);
 
       const chunks = normalized
@@ -557,7 +577,6 @@ export default function RahmatSirAI({ student, onBack }) {
 
   /* =========================
      AI AUTOMATIC CLASS
-     AI DECIDES SLIDE TIMING
   ========================= */
 
   useEffect(() => {
@@ -566,7 +585,6 @@ export default function RahmatSirAI({ student, onBack }) {
 
   useEffect(() => {
     if (!autoPlay || !slides.length) return;
-
     if (autoStartedSlideRef.current === slideIndex) return;
 
     autoStartedSlideRef.current = slideIndex;
@@ -577,7 +595,6 @@ export default function RahmatSirAI({ student, onBack }) {
     speakChunks(narration, () => {
       if (!autoPlayRef.current) return;
 
-      // AI-generated duration; not shown as a student setting.
       const duration = Math.max(
         1,
         Math.min(20, Number(slide?.durationSeconds) || 4)
@@ -721,7 +738,10 @@ Topic: ${topic}
 
 Create a complete, attractive, accurate school-level lesson.
 
-Return ONLY valid JSON. Do not use markdown.
+Return ONLY valid JSON. Do not use markdown or code fences.
+Do not add comments or trailing commas.
+Use double quotes for every JSON key and string.
+Make sure the complete response is valid JSON.
 
 Use this structure:
 
@@ -784,7 +804,8 @@ IMPORTANT TEACHING RULES:
 25. Keep all facts accurate for the student's class.
 `;
 
-      const result = await model.generateContent(prompt);
+      // IMPORTANT: Lesson generation uses JSON-specific model
+      const result = await lessonModel.generateContent(prompt);
       const response = await result.response;
       const data = extractJSON(response.text());
 
@@ -810,7 +831,7 @@ IMPORTANT TEACHING RULES:
       setQuiz(safeArray(data.quiz));
       setQuizAnswers({});
       setQuizScore(null);
-      setNotice("Lesson taiyar hai! Ab Start Auto Class dabayein.");
+      setNotice("Lesson taiyar hai! Ab Start Automatic Class dabayein.");
 
       autoStartedSlideRef.current = -1;
     } catch (error) {
@@ -1056,9 +1077,7 @@ IMPORTANT TEACHING RULES:
       align-items:start;
     }
 
-    .rs-main {
-      min-width:0;
-    }
+    .rs-main { min-width:0; }
 
     .rs-board {
       background:
@@ -1373,12 +1392,15 @@ IMPORTANT TEACHING RULES:
           {teacher.photoURL ? (
             <img src={teacher.photoURL} alt={teacher.name} />
           ) : (
-            <div className="rs-teacher-placeholder" style={{
-              width:58,
-              height:58,
-              fontSize:24,
-              margin:0
-            }}>
+            <div
+              className="rs-teacher-placeholder"
+              style={{
+                width: 58,
+                height: 58,
+                fontSize: 24,
+                margin: 0
+              }}
+            >
               R
             </div>
           )}
@@ -1389,7 +1411,7 @@ IMPORTANT TEACHING RULES:
           </div>
         </div>
 
-        <div className="rs-controls" style={{ marginTop:0 }}>
+        <div className="rs-controls" style={{ marginTop: 0 }}>
           <button className="rs-btn dark" onClick={onBack}>
             ← Back
           </button>
@@ -1421,32 +1443,36 @@ IMPORTANT TEACHING RULES:
             <div className="rs-board" ref={boardRef}>
               {currentSlide ? (
                 <>
-                  <div style={{
-                    display:"flex",
-                    justifyContent:"space-between",
-                    gap:10,
-                    flexWrap:"wrap",
-                    alignItems:"center"
-                  }}>
-                    <small style={{
-                      color:"#98702a",
-                      fontWeight:"bold"
-                    }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      flexWrap: "wrap",
+                      alignItems: "center"
+                    }}
+                  >
+                    <small
+                      style={{
+                        color: "#98702a",
+                        fontWeight: "bold"
+                      }}
+                    >
                       STAR RAHMAT CLASSES • SMART BOARD
                     </small>
 
-                    <small style={{ color:"#98702a" }}>
+                    <small style={{ color: "#98702a" }}>
                       Slide {slideIndex + 1} / {slides.length}
                     </small>
                   </div>
 
-                  <h2 style={{ fontSize:22 * zoom }}>
+                  <h2 style={{ fontSize: 22 * zoom }}>
                     {currentSlide.title}
                   </h2>
 
                   <div
                     className="rs-board-content"
-                    style={{ fontSize:16 * zoom }}
+                    style={{ fontSize: 16 * zoom }}
                   >
                     {currentSlide.explanation}
                   </div>
@@ -1454,7 +1480,7 @@ IMPORTANT TEACHING RULES:
                   {currentSlide.example && (
                     <div
                       className="rs-example"
-                      style={{ fontSize:15 * zoom }}
+                      style={{ fontSize: 15 * zoom }}
                     >
                       <b>🌍 Real Life Example:</b>
                       <br />
@@ -1465,7 +1491,7 @@ IMPORTANT TEACHING RULES:
                   {currentSlide.formula && (
                     <div
                       className="rs-formula"
-                      style={{ fontSize:17 * zoom }}
+                      style={{ fontSize: 17 * zoom }}
                     >
                       {currentSlide.formula}
                     </div>
@@ -1480,7 +1506,10 @@ IMPORTANT TEACHING RULES:
                       <img
                         src={currentSlide.imageUrl}
                         className="rs-board-image"
-                        alt={currentSlide.visualDescription || currentSlide.title}
+                        alt={
+                          currentSlide.visualDescription ||
+                          currentSlide.title
+                        }
                         onError={(event) => {
                           event.currentTarget.style.display = "none";
                         }}
@@ -1493,11 +1522,13 @@ IMPORTANT TEACHING RULES:
                     )}
 
                     {currentSlide.visualDescription && (
-                      <p style={{
-                        textAlign:"center",
-                        color:"#31533e",
-                        lineHeight:1.6
-                      }}>
+                      <p
+                        style={{
+                          textAlign: "center",
+                          color: "#31533e",
+                          lineHeight: 1.6
+                        }}
+                      >
                         {currentSlide.visualDescription}
                       </p>
                     )}
@@ -1533,14 +1564,16 @@ IMPORTANT TEACHING RULES:
                   )}
 
                   {currentSlide.caption && (
-                    <div style={{
-                      background:"#fff5dc",
-                      border:"1px solid #d6a94b",
-                      padding:13,
-                      borderRadius:9,
-                      marginTop:12,
-                      lineHeight:1.6
-                    }}>
+                    <div
+                      style={{
+                        background: "#fff5dc",
+                        border: "1px solid #d6a94b",
+                        padding: 13,
+                        borderRadius: 9,
+                        marginTop: 12,
+                        lineHeight: 1.6
+                      }}
+                    >
                       <b>⭐ Important Point:</b>
                       <br />
                       {currentSlide.caption}
@@ -1555,7 +1588,7 @@ IMPORTANT TEACHING RULES:
               ) : (
                 <div className="rs-welcome">
                   <div>
-                    <div style={{ fontSize:55 }}>🎓</div>
+                    <div style={{ fontSize: 55 }}>🎓</div>
                     <h2>Welcome to Smart Classroom</h2>
                     <p>
                       Bachcho, aaj hum ek naya topic seekhenge.
@@ -1633,7 +1666,7 @@ IMPORTANT TEACHING RULES:
             </div>
 
             {autoPlay && (
-              <div style={{ marginTop:12 }}>
+              <div style={{ marginTop: 12 }}>
                 <span className="rs-status">
                   <span>●</span> AI Automatic Class Running
                 </span>
@@ -1644,7 +1677,7 @@ IMPORTANT TEACHING RULES:
               <button
                 className="rs-btn"
                 onClick={() =>
-                  setZoom((value) => Math.max(.8, value - .1))
+                  setZoom((value) => Math.max(0.8, value - 0.1))
                 }
               >
                 A− Zoom Out
@@ -1653,7 +1686,7 @@ IMPORTANT TEACHING RULES:
               <button
                 className="rs-btn"
                 onClick={() =>
-                  setZoom((value) => Math.min(1.5, value + .1))
+                  setZoom((value) => Math.min(1.5, value + 0.1))
                 }
               >
                 A+ Zoom In
@@ -1662,8 +1695,8 @@ IMPORTANT TEACHING RULES:
               <label
                 className="rs-btn"
                 style={{
-                  display:"inline-flex",
-                  alignItems:"center"
+                  display: "inline-flex",
+                  alignItems: "center"
                 }}
               >
                 🖼 Add Image
@@ -1671,7 +1704,7 @@ IMPORTANT TEACHING RULES:
                   type="file"
                   accept="image/*"
                   onChange={handleVisualUpload}
-                  style={{ display:"none" }}
+                  style={{ display: "none" }}
                 />
               </label>
 
@@ -1693,12 +1726,12 @@ IMPORTANT TEACHING RULES:
             </div>
 
             {showSummary && (
-              <div className="rs-panel" style={{ marginTop:15 }}>
+              <div className="rs-panel" style={{ marginTop: 15 }}>
                 <h3>📖 Lesson Summary</h3>
                 <h4>{lessonTitle}</h4>
 
                 {slides.map((slide, index) => (
-                  <p key={index} style={{ lineHeight:1.7 }}>
+                  <p key={index} style={{ lineHeight: 1.7 }}>
                     <b>{index + 1}. {slide.title}:</b>{" "}
                     {slide.caption || slide.explanation}
                   </p>
@@ -1707,7 +1740,7 @@ IMPORTANT TEACHING RULES:
             )}
 
             {quiz.length > 0 && (
-              <div className="rs-panel" style={{ marginTop:18 }}>
+              <div className="rs-panel" style={{ marginTop: 18 }}>
                 <h3>📝 Chapter Quiz</h3>
 
                 {quiz.map((item, index) => (
@@ -1737,7 +1770,7 @@ IMPORTANT TEACHING RULES:
                     ))}
 
                     {quizScore !== null && (
-                      <p style={{ color:"#17623d", lineHeight:1.6 }}>
+                      <p style={{ color: "#17623d", lineHeight: 1.6 }}>
                         {Number(quizAnswers[index]) === Number(item.answer)
                           ? "✓ Correct Answer"
                           : `✗ Correct answer: ${
@@ -1755,14 +1788,12 @@ IMPORTANT TEACHING RULES:
                 </button>
 
                 {quizScore !== null && (
-                  <h3 style={{ marginTop:15 }}>
+                  <h3 style={{ marginTop: 15 }}>
                     Your Score: {quizScore} / {quiz.length}
                   </h3>
                 )}
               </div>
             )}
-
-            {/* TOPIC INPUT MOVED TO THE BOTTOM */}
 
             <div className="rs-topic-panel">
               <h3>📚 Naya Chapter / Topic Padhao</h3>
@@ -1806,9 +1837,7 @@ IMPORTANT TEACHING RULES:
           </div>
 
           <div className="rs-side">
-            {/* TEACHER PHOTO ONLY - NO VOICE RECORDING PLAYER */}
-
-            <div className="rs-panel" style={{ textAlign:"center" }}>
+            <div className="rs-panel" style={{ textAlign: "center" }}>
               <h3>👨‍🏫 Aapke Teacher</h3>
 
               {teacher.photoURL ? (
@@ -1823,10 +1852,12 @@ IMPORTANT TEACHING RULES:
                 </div>
               )}
 
-              <h2 style={{
-                color:"#f0ca70",
-                margin:"8px 0"
-              }}>
+              <h2
+                style={{
+                  color: "#f0ca70",
+                  margin: "8px 0"
+                }}
+              >
                 {teacher.name}
               </h2>
 
@@ -1921,13 +1952,13 @@ IMPORTANT TEACHING RULES:
       ) : (
         <div className="rs-layout">
           <div className="rs-panel">
-            <h2 style={{ color:"#f0ca70" }}>
+            <h2 style={{ color: "#f0ca70" }}>
               Welcome, {student?.name || "Student"}!
             </h2>
 
             <h3>Ask Rahmat Sir AI</h3>
 
-            <div className="rs-chat" style={{ maxHeight:520 }}>
+            <div className="rs-chat" style={{ maxHeight: 520 }}>
               {messages.map((message, index) => (
                 <div
                   key={index}
@@ -1983,7 +2014,7 @@ IMPORTANT TEACHING RULES:
           </div>
 
           <div className="rs-side">
-            <div className="rs-panel" style={{ textAlign:"center" }}>
+            <div className="rs-panel" style={{ textAlign: "center" }}>
               <h3>👨‍🏫 Your Teacher</h3>
 
               {teacher.photoURL ? (
@@ -1998,7 +2029,7 @@ IMPORTANT TEACHING RULES:
                 </div>
               )}
 
-              <h2 style={{ color:"#f0ca70" }}>
+              <h2 style={{ color: "#f0ca70" }}>
                 {teacher.name}
               </h2>
             </div>

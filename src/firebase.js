@@ -66,5 +66,10 @@ const ai = getAI(app, {
 export const model = getGenerativeModel(ai, {
   model: "gemini-3.5-flash-lite"
 });
-
+export const lessonModel = getGenerativeModel(ai, {
+  model: "gemini-3.5-flash-lite",
+  generationConfig: {
+    responseMimeType: "application/json"
+  }
+});
 export default app;

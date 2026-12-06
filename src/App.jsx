@@ -13,8 +13,6 @@ import { auth, db } from "./firebase";
 import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 
-import "./testAI";
-
 const DEFAULT_LOGO = "/assets/star-rahmat-logo.png";
 const DEFAULT_RAHMAT_PHOTO = "/assets/rahmat-sir.png";
 const DEFAULT_BARKAT_PHOTO = "/assets/barkat-sir.png";
